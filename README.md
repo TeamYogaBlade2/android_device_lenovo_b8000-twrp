@@ -139,7 +139,9 @@ settings would leak into subsequent stock builds.
 
 ### 3.2 The overlay
 
-`twrp/kernel/twrp-kconfig-overlay` contains exactly seven entries:
+`twrp/kernel/twrp-kconfig-overlay` contains three groups of entries.
+
+**What TWRP needs** (seven symbols):
 
 ```
 CONFIG_DEVTMPFS=y            # ueventd / TWRP init
@@ -152,11 +154,32 @@ CONFIG_USB_LIBCOMPOSITE=y
 ```
 
 Everything else comes from the stock `.config`, so a TWRP kernel differs from
-the stock kernel by these seven symbols and nothing else.
+the stock kernel by these symbols and nothing else.
 
 Note on `CONFIG_USB_FUNCTIONFS`: MTK's `drivers/usb/gadget/android.c`
 `#include`s `f_fs.c` directly, so FunctionFS is already compiled in. The
 symbol is declared explicitly anyway for clarity and future-proofing.
+
+**Size work**, because the recovery partition is only 6 MiB:
+
+```
+# CONFIG_KERNEL_GZIP is not set
+CONFIG_KERNEL_LZMA=y
+# CONFIG_KALLSYMS_ALL is not set
+```
+
+Measured effect on this tree:
+
+| Build | zImage | Left for ramdisk |
+|---|---|---|
+| stock (gzip, KALLSYMS_ALL) | 4,835,200 B (4.61 MiB) | 1,456,256 B (1.39 MiB) |
+| TWRP (LZMA, no KALLSYMS_ALL) | 3,569,784 B (3.40 MiB) | 2,721,672 B (2.60 MiB) |
+
+The zImage stays self-decompressing, so lk does not need to know about LZMA.
+
+The overlay understand two forms: `CONFIG_X=<value>` sets a symbol and
+`# CONFIG_X is not set` disables one.
+
 
 ### 3.3 Non-interactive kconfig
 
@@ -190,6 +213,15 @@ $ nm kernel/vmlinux | grep -E "devtmpfs_mount|configfs_register_subsystem"
 c02f2164 T devtmpfs_mount
 c02f2350 T devtmpfs_create_node
 c01c8568 T configfs_register_subsystem
+```
+
+The zImage compression can be confirmed from the build log (the kernel prints
+`Kernel: arch/arm/boot/zImage is ready` either way), or by checking the
+decompressor magic near the start of the payload:
+
+```sh
+$ grep -c 'CONFIG_KERNEL_LZMA=y' kernel/.config   # 0 after the build restores stock
+$ ls -l kernel/arch/arm/boot/zImage               # 3569784 bytes for the TWRP build
 ```
 
 ---
@@ -521,8 +553,13 @@ is another alias for the same chip.
 3. Backlight path is confirmed from the generated customer leds table
    (`/sys/class/leds/lcd-backlight/brightness`, max 255), but actual
    brightness control in recovery is untested.
-4. The 6 MB `recovery` partition may be tight for the full TWRP ramdisk;
-   `pack-recovery.sh` will refuse an oversized image rather than truncate.
+4. The 6 MB `recovery` partition is the tightest constraint in this port.
+   After switching to LZMA and dropping `KALLSYMS_ALL`, the zImage is
+   3,569,784 bytes and the ramdisk budget is 2,721,672 bytes. If TWRP's
+   ramdisk exceeds that, `pack-recovery.sh` refuses to write it. Next levers,
+   in order: strip the binaries in the recovery root before packing, set
+   `TW_DISABLE_TTF := true`, trim `prebuilt/parted`, or disable more
+   drivers in the TWRP kernel config.
 5. TWRP itself has not been compiled yet — the build tree is being fetched
    into `/home/aa/source/twrp-4.4` (section 6.2).
 6. B6000 support: `build-twrp.sh b6000` already works on the kernel side

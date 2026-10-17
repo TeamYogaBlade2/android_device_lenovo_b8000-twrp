@@ -1,9 +1,12 @@
 # TWRP-only kernel config entries (Lenovo Yoga B6000/B8000, MT6589).
 #
 # This is the single source of truth. build-twrp.sh overlays these entries
-# onto the stock generated .config at build time, so the shared MTK
-# generated kconfig and the stock .config are never modified.
+# onto the stock .config at build time, so the shared MTK generated kconfig
+# and the stock .config are never modified.
 #
+# ---------------------------------------------------------------------------
+# 1. What TWRP needs
+# ---------------------------------------------------------------------------
 # ueventd / init in TWRP needs devtmpfs
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
@@ -12,7 +15,25 @@ CONFIG_DEVTMPFS_MOUNT=y
 CONFIG_FHANDLE=y
 
 # adb via functionfs (TWRP's init.rc mounts /dev/usb-ffs/adb)
+# MTK's drivers/usb/gadget/android.c #includes f_fs.c directly, so adb works
+# regardless; these are declared for clarity.
 CONFIG_CONFIGFS_FS=y
 CONFIG_USB_CONFIGFS=y
 CONFIG_USB_FUNCTIONFS=y
 CONFIG_USB_LIBCOMPOSITE=y
+
+# ---------------------------------------------------------------------------
+# 2. Size work: the recovery partition is only 6 MiB
+# ---------------------------------------------------------------------------
+# 6291456 bytes total, and the stock gzip-compressed zImage is already
+# 4835200 bytes, leaving just 1456256 bytes for the TWRP ramdisk. That is
+# not enough, so the TWRP kernel is compressed harder and slimmed down.
+#
+# LZMA instead of gzip. The zImage stays self-decompressing, so this does not
+# change what lk has to do.
+# CONFIG_KERNEL_GZIP is not set
+CONFIG_KERNEL_LZMA=y
+
+# KALLSYMS_ALL stores an entry for every symbol instead of only the exported
+# ones; it is a debugging convenience and costs a lot of image space.
+# CONFIG_KALLSYMS_ALL is not set
