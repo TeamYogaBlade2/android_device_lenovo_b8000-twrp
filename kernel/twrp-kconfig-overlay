@@ -37,3 +37,17 @@ CONFIG_KERNEL_LZMA=y
 # KALLSYMS_ALL stores an entry for every symbol instead of only the exported
 # ones; it is a debugging convenience and costs a lot of image space.
 # CONFIG_KALLSYMS_ALL is not set
+
+# ---------------------------------------------------------------------------
+# 3. Debug-only features (safe subset)
+# ---------------------------------------------------------------------------
+# Only options with no compile-time dependants elsewhere in this tree are
+# disabled. These were tried and rejected because they break the link:
+#   CONFIG_MTK_FB_SUPPORT_ASSERTION_LAYER  -> lowmemorykiller needs DAL_LowMemoryOn
+#   CONFIG_SLUB_DEBUG                      -> mtprof needs
+#                                             mtk_memcfg_set_bypass_slub_debug_flag
+#   CONFIG_MTK_AEE_FEATURE                 -> mtkfb needs isAEEEnabled
+#   CONFIG_MTK_AEE_IPANIC / _KDUMP         -> aed-main.c fails to compile
+# CONFIG_EXT4_DEBUG is not set
+# CONFIG_JBD_DEBUG is not set
+# CONFIG_DM_DEBUG is not set

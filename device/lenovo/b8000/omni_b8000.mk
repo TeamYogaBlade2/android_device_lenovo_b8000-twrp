@@ -8,10 +8,10 @@
 # build has no use for and that would add a large vendor repo dependency.
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base.mk)
-$(call inherit-product, device/lenovo/b8000f/device.mk)
+$(call inherit-product, device/lenovo/b8000/device.mk)
 
 PRODUCT_NAME := omni_b8000
-PRODUCT_DEVICE := b8000f
+PRODUCT_DEVICE := b8000
 PRODUCT_BRAND := Lenovo
 PRODUCT_MODEL := Lenovo B8000-F
 PRODUCT_MANUFACTURER := Lenovo

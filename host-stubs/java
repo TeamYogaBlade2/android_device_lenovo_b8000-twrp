@@ -1,0 +1,27 @@
+#!/bin/sh
+# Stub "java" for a recovery-only AOSP 4.4 build.
+#
+# This tree has no JDK and installing one needs root. Two things in the build
+# actually invoke java:
+#
+#   1. build/core/main.mk  - version checks; needs a string mentioning 1.7
+#   2. build/core/Makefile - `java -jar .../dumpkey.jar <certs> > res/keys`
+#
+# (2) is the only real work, and its output format is simple, so it is
+# reimplemented in Python next to this script. Everything else that would
+# need a JVM (javac, dx, aapt) is never reached when building only
+# `recoveryimage`.
+
+if [ "$1" = "-jar" ]; then
+    shift
+    case "$1" in
+        *dumpkey.jar)
+            shift
+            exec python3 "$(dirname "$0")/../dumpkey.py" "$@"
+            ;;
+    esac
+    echo "stub java: refusing -jar $1 (only dumpkey is supported)" >&2
+    exit 1
+fi
+
+echo 'java version "1.7.0"' >&2

@@ -17,7 +17,7 @@ lenovo_b6000-8000_kernel_source/
 └── twrp/
     ├── kernel/
     │   └── twrp-kconfig-overlay         # the ONLY kernel-side change
-    ├── device/lenovo/b8000f/
+    ├── device/lenovo/b8000/
     │   ├── BoardConfig.mk               # TWRP board flags
     │   ├── twrp.fstab                   # partition map (TWRP format)
     │   ├── init.recovery.mt6589.rc      # fb0 symlink
@@ -25,13 +25,15 @@ lenovo_b6000-8000_kernel_source/
     │   ├── omni_b8000.mk                # product definition
     │   ├── AndroidProducts.mk
     │   └── vendorsetup.sh
+    ├── host-stubs/                      # java/javac/jar/dumpkey.py shims
     ├── build-recovery.sh                # drives `make recoveryimage`
     ├── pack-recovery.sh                 # validate + dd into the recovery slot
     └── README.md                        # this file
 ```
 
-The TWRP source itself lives outside this repo at
-`/home/aa/source/twrp-android-4.4` (branch `android-4.4`).
+The build tree lives outside this repo at `/home/aa/source/twrp-4.4`
+(synced from the TWRP minimal manifest, see section 6.2), with the manifest
+repository at `/home/aa/source/twrp-4.4-manifest`.
 
 Community device trees surveyed during this port are listed in section 7.
 
@@ -303,13 +305,18 @@ Which of these is needed can only be answered on the device.
 
 | Symbol | Value |
 |---|---|
-| `BOARD_KERNEL_BASE` | `0x81608000` |
+| `BOARD_KERNEL_BASE` | `0x81600000` |
 | `BOARD_RAMDISK_OFFSET` | `0x00F00000` |
 | `BOARD_KERNEL_TAGS_OFFSET` | `0x00000100` |
 
+`mkbootimg` computes `addr = base + offset` and the kernel offset defaults to
+`0x8000`, so the base is `RIL_SIZE` itself (`0x81600000`), which yields
+exactly `0x81608000` / `0x82500000` / `0x81600100`.
+
 From `mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h`
 (`RIL_SIZE = 0x81600000`). The commonly seen `0x10000000` would be wrong on
-this device.
+this device. Note that the build only applies the offsets if
+`BOARD_MKBOOTIMG_ARGS` passes them explicitly.
 
 ### 4.5 Features deliberately disabled
 
@@ -321,6 +328,7 @@ this device.
 | `TARGET_USERIMAGES_USE_F2FS := false` | no f2fs in a 3.4 kernel |
 | `TW_EXCLUDE_ENCRYPTED_BACKUPS := true` | follows from no crypto |
 | `TW_NO_LEGACY_PROPS := true` | avoids the `/dev/__properties__` rename dance in `twinstall.cpp` |
+| `TW_USE_TOOLBOX := false` | the manifest comments out `external/mksh`; busybox is the intended path |
 
 adb still works: `CONFIG_USB_FUNCTIONFS` is effectively compiled in because
 MTK's `drivers/usb/gadget/android.c` `#include`s `f_fs.c` directly.
@@ -329,8 +337,35 @@ Variables that were **removed** from `BoardConfig.mk` because the
 `android-4.4` branch does not read them: `TW_THEME`, `TW_ROTATION`,
 `TW_DEFAULT_BRIGHTNESS`, `BOARD_HAS_NO_SELECT_BUTTON`.
 
+### 4.6 Size trimming
 
-adb still works: FunctionFS is compiled into `g_android` (see 3.2).
+The recovery partition is 6291456 bytes and `mkbootimg` output must stay
+below the build system's own limit of 6217728 bytes (it reserves two
+`BOARD_FLASH_BLOCK_SIZE`-scaled blocks — a NAND concept applied here because
+`BOARD_NAND_PAGE_SIZE := 2048 -s 64` is inherited from MTK's board config).
+
+Budget after the kernel work in section 3.2:
+
+| Item | Bytes |
+|---|---|
+| recovery partition | 6 291 456 |
+| assert limit | 6 217 728 |
+| LZMA zImage | 3 563 488 |
+| ramdisk (gzip) | 2 623 965 |
+| **final image** | **6 191 104** (slack 100 352) |
+
+Ramdisk items removed to get there:
+
+| Switch | Removes |
+|---|---|
+| `TW_DISABLE_TTF := true` | `libft2.so` (321 KB) + `RobotoCondensed-Regular.ttf` (125 KB) |
+| `BOARD_HAS_NO_REAL_SDCARD := true` | `parted` (339 KB) |
+| `TW_NO_EXFAT := true` | `mkexfatfs`, `libexfat.so` (48 KB) |
+| `TW_NO_EXFAT_FUSE := true` | `exfat-fuse` (98 KB) |
+
+`TW_NO_EXFAT_FUSE` has its own switch: setting only `TW_NO_EXFAT` still
+leaves `exfat-fuse` in `LOCAL_ADDITIONAL_DEPENDENCIES` and the build fails
+with "No rule to make target 'exfat-fuse'".
 
 ---
 
@@ -434,7 +469,7 @@ Since the fallback is a two-line build change, start with the plain AOSP image.
 TWRP cannot be built standalone; it needs an Android 4.4 tree for
 `build/`, `system/core`, `bionic` and `external/*`.
 
-Do **not** try to assemble this by hand from the Lenovo source drops — both
+Do **not** try to assemble this by hand from the Lenovo source drops - both
 of them are incomplete (see section 7.1). Use TWRP's own minimal manifest
 instead, which is curated for exactly this purpose:
 
@@ -443,47 +478,79 @@ https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni
 branch: twrp-4.4-deprecated
 ```
 
-Verified properties of that branch:
+The manifest as published needs three corrections for this environment; they
+live in a local copy of the manifest repo at
+`/home/aa/source/twrp-4.4-manifest` (three commits):
 
-| Check | Result |
-|---|---|
-| Project count | **52** (vs 423 for a full AOSP 4.4 checkout) |
-| Default revision | `refs/tags/android-4.4.4_r1` — immutable AOSP tag |
-| GitHub-hosted dependencies | 23/23 reachable (22 `omnirom/*`, 1 `TeamWin/android_system_core`) |
-| `android_bootable_recovery` | is TWRP itself (`twrp.cpp`, `minuitwrp/`, `partitionmanager.cpp`) |
-| `android_system_core` | TeamWin fork, already carries the recovery init changes |
+1. **AOSP remote -> TUNA mirror.** `android.googlesource.com` is not
+   reachable from here; `https://mirrors.tuna.tsinghua.edu.cn/git/AOSP` is.
+2. **`bootable/recovery` is pinned to `android-7.1` upstream**, which is
+   TWRP for Android 7.1 and does not build against 4.4. Changed to
+   `android-4.4`.
+3. **15 projects dropped** (52 -> 37). `vendor/omni` alone is ~1.7 GB and a
+   recovery-only build never inherits it; together with `external/clang`,
+   `external/llvm`, the clang prebuilts, `prebuilts/ndk`, `prebuilts/sdk`,
+   `libcore`, `system/netd`, `external/bouncycastle` and
+   `hardware/qcom/keymaster`.
 
 ```sh
 mkdir -p ~/bin
-curl -o ~/bin/repo https://storage.googleapis.com/git-repo-downloads/repo
+curl -o ~/bin/repo https://mirrors.tuna.tsinghua.edu.cn/git/git-repo
 chmod +x ~/bin/repo
 export PATH=$HOME/bin:$PATH
 
+git clone -b twrp-4.4-deprecated \
+    https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
+    /home/aa/source/twrp-4.4-manifest
+# ... apply the three corrections above to default.xml and commit ...
+
 cd /home/aa/source
 mkdir twrp-4.4 && cd twrp-4.4
-repo init -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
-          -b twrp-4.4-deprecated
-repo sync -j4 --no-tags --no-clone-bundle
+repo init -u /home/aa/source/twrp-4.4-manifest -b twrp-4.4-deprecated \
+          --repo-url=https://mirrors.tuna.tsinghua.edu.cn/git/git-repo \
+          --no-repo-verify --depth=1
+repo sync -j2 -c --no-tags --no-clone-bundle
 ```
 
-Then drop the device tree in and build:
+`--depth=1` must be passed to `repo init`: `repo sync` has no `--depth` flag
+in repo 2.69, and without it the full 2013-era history is fetched, which
+stalls on `external/clang` and friends. Synced size: ~4.1 GB.
+
+### 6.3 Building
+
+Everything environment-specific is handled by `twrp/build-recovery.sh`:
 
 ```sh
-cp -a /home/aa/source/lenovo_b6000-8000_kernel_source/twrp/device/lenovo/b8000f \
-      device/lenovo/b8000f
-source build/envsetup.sh
-lunch omni_b8000-eng
-make recoveryimage
+./build-twrp.sh b8000f      # kernel, with the TWRP overlay
+./twrp/build-recovery.sh    # device tree + shims + make recoveryimage
+./twrp/pack-recovery.sh /home/aa/source/twrp-4.4/out/target/product/b8000/recovery.img
 ```
 
-Expected size on disk: roughly 8-12 GB.
+Five workarounds, all idempotent:
 
-Host environment caveats (this machine): GNU make 4.3, gcc 13.3, no 32-bit
-multilib. `make recoveryimage` does **not** need Java, but the 32-bit
-prebuilt clang toolchain needs `libc6:i386`/`libstdc++6:i386`, and the
-2013-era host code may need `-Wno-error`. Docker is available as a fallback
-if the host toolchain fights back.
+| Problem | Fix |
+|---|---|
+| `config.mk` demands a JDK `tools.jar`, `main.mk` parses `java -version`, and `Makefile` runs `java -jar dumpkey.jar` to build `res/keys` | `twrp/host-stubs/` provides `java`, `javac`, `jar` and `dumpkey.py`; `dumpkey` is reimplemented in Python (the format is ~40 lines of integer arithmetic) |
+| `vendor/omni/sepolicy/sepolicy.mk` is hard-included whenever `CUSTOM_BUILD` is set, which `envsetup.sh` sets for any `omni_*` product | create a one-line stub |
+| host tools are built `-m32` and this box has no 32-bit libc | `BUILD_HOST_64bit=1` |
+| GCC 10+ defaults to `-fno-common`; old headers carry tentative definitions (`checkpolicy.h`'s `te_assertions`) | add `-fcommon` to `HOST_linux-x86.mk` |
+| `roomservice.py` looks for `device/*/b8000` and a deps file | device dir is named `b8000`, with `omni.dependencies` containing `[]` |
 
+`make recoveryimage` stays Java-free: no Java source is compiled, so the
+shims never have to emit a class file.
+
+Expected result:
+
+```
+magic   ANDROID!
+kernel  0x81608000  3563488 bytes
+ramdisk 0x82500000  2623965 bytes
+tags    0x81600100
+size    6191104 / 6291456 bytes  (slack 100352)
+```
+
+Those addresses match `ubconfigs.h` exactly (`CFG_BOOTIMG_LOAD_ADDR`,
+`CFG_RAMDISK_LOAD_ADDR`, `CFG_BOOTARGS_ADDR`).
 
 ---
 
@@ -544,28 +611,37 @@ is another alias for the same chip.
 
 ---
 
-## 8. Known open items
+## 8. Status and open items
 
-1. Screen orientation. The `android-4.4` branch cannot rotate, and the kernel
-   framebuffer is 800x1280 while the device is used landscape. If the UI
-   comes out sideways, one of the three options in section 4.3 is needed.
-2. Touch axis mapping for GT928 in recovery is unverified.
-3. Backlight path is confirmed from the generated customer leds table
-   (`/sys/class/leds/lcd-backlight/brightness`, max 255), but actual
-   brightness control in recovery is untested.
-4. The 6 MB `recovery` partition is the tightest constraint in this port.
-   After switching to LZMA and dropping `KALLSYMS_ALL`, the zImage is
-   3,569,784 bytes and the ramdisk budget is 2,721,672 bytes. If TWRP's
-   ramdisk exceeds that, `pack-recovery.sh` refuses to write it. Next levers,
-   in order: strip the binaries in the recovery root before packing, set
-   `TW_DISABLE_TTF := true`, trim `prebuilt/parted`, or disable more
-   drivers in the TWRP kernel config.
-5. TWRP itself has not been compiled yet — the build tree is being fetched
-   into `/home/aa/source/twrp-4.4` (section 6.2).
-6. B6000 support: `build-twrp.sh b6000` already works on the kernel side
-   (B6000 and B8000 share every relevant kernel setting — verified by
-   diffing `ProjectConfig.mk` for `CUSTOM_KERNEL_LCM`,
-   `CUSTOM_KERNEL_TOUCHPANEL`, `LCM_WIDTH/HEIGHT`,
-   `MTK_LCM_PHYSICAL_ROTATION`, `MTK_EMMC_SUPPORT` and `MTK_PLATFORM`,
-   which are identical). A `twrp/device/lenovo/b6000/` directory still needs
-   to be written out.
+Built and measured on 2026-10-18:
+
+| Artefact | Size | Notes |
+|---|---|---|
+| `kernel/arch/arm/boot/zImage` | 3 563 488 B | LZMA, no `KALLSYMS_ALL` |
+| `recovery.img` | 6 191 104 B | fits 6 291 456 with 100 352 B slack |
+| zImage load address | `0x81608000` | matches `CFG_BOOTIMG_LOAD_ADDR` |
+| ramdisk load address | `0x82500000` | matches `CFG_RAMDISK_LOAD_ADDR` |
+| tags address | `0x81600100` | matches `CFG_BOOTARGS_ADDR` |
+| ramdisk payload | gzip, no MTK header | see section 6.1 |
+
+Not yet verified on hardware:
+
+1. **Screen orientation.** The `android-4.4` branch cannot rotate, and the
+   kernel framebuffer is 800x1280 while the device is normally held
+   landscape. If the UI comes out sideways, one of the three options in
+   section 4.3 is needed. This is the most likely thing to need work.
+2. **MTK ramdisk header.** Section 6.1 explains why lk may or may not skip
+   512 bytes. A one-command check against a stock recovery dump decides it.
+3. Touch axis mapping for GT928 in recovery.
+4. Backlight control in recovery (path and range are confirmed, behaviour is
+   not).
+5. Whether the stock kernel's `fb0` exists before TWRP's `on init` runs; if
+   the symlink is created before mtkfb probes, the `on fs` re-assert covers
+   it, but this is worth checking in `dmesg`.
+
+B6000 support: `build-twrp.sh b6000` already works on the kernel side
+(B6000 and B8000 share every relevant kernel setting - verified by diffing
+`ProjectConfig.mk` for `CUSTOM_KERNEL_LCM`, `CUSTOM_KERNEL_TOUCHPANEL`,
+`LCM_WIDTH/HEIGHT`, `MTK_LCM_PHYSICAL_ROTATION`, `MTK_EMMC_SUPPORT` and
+`MTK_PLATFORM`, which are identical). A `twrp/device/lenovo/b6000/`
+directory still needs to be written out.

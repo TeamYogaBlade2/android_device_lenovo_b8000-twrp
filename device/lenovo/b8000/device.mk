@@ -1,6 +1,6 @@
 # device.mk — files shipped into the recovery ramdisk
 
-LOCAL_PATH := device/lenovo/b8000f
+LOCAL_PATH := device/lenovo/b8000
 
 # init rc for this SoC.
 #

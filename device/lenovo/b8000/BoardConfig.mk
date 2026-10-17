@@ -15,6 +15,9 @@ TARGET_ARCH_VARIANT := armv7-a-neon
 TARGET_CPU_ABI := armeabi-v7a
 TARGET_CPU_ABI2 := armeabi
 TARGET_CPU_SMP := true
+# MT6589 is a quad-core Cortex-A7. bionic's arch-arm/arm.mk requires one of
+# its known values and rejects an empty one.
+TARGET_CPU_VARIANT := cortex-a7
 ARCH_ARM_HAVE_TLS_REGISTER := true
 TARGET_BOARD_PLATFORM := mt6589
 TARGET_BOOTLOADER_BOARD_NAME := blade10_row_wifi
@@ -22,7 +25,17 @@ TARGET_NO_BOOTLOADER := true
 TARGET_SCREEN_DENSITY := 160
 ALLOW_MISSING_DEPENDENCIES := true
 
-DEVICE_PATH := device/lenovo/b8000f
+# Build everything with GCC. This tree has no external/clang or
+# prebuilts/clang (they are 3 GB of toolchain that a recovery-only build does
+# not need), and WITHOUT_CLANG makes build/core/binary.mk drop LOCAL_CLANG.
+WITHOUT_CLANG := true
+# build/core/binary.mk adds libcompiler_rt-extras to every device build.
+# That module is clang-only, and its sole function (__mulodi4) is only needed
+# by -ftrapv code, which nothing here uses. This switch is the official way to
+# skip it.
+WITHOUT_LIBCOMPILER_RT := true
+
+DEVICE_PATH := device/lenovo/b8000
 
 # --- Recovery UI ---------------------------------------------------------
 # TWRP 4.4 has no runtime rotation support whatsoever; it ships fixed asset
@@ -71,14 +84,22 @@ TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/twrp.fstab
 # RIL_SIZE = 0x81600000
 # (mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h):
 #   CFG_BOOTIMG_LOAD_ADDR = 0x81608000
-#   CFG_RAMDISK_LOAD_ADDR = 0x816F0000
+#   CFG_RAMDISK_LOAD_ADDR = 0x81F00000
 #   CFG_BOOTARGS_ADDR     = 0x81600100
+#
+# mkbootimg computes <addr> = base + <offset>, and the kernel offset defaults
+# to 0x8000, so the base must be RIL_SIZE itself (0x81600000), not
+# CFG_BOOTIMG_LOAD_ADDR.
 # TWRP itself does not consume these (we ship a prebuilt kernel), but they
 # document how recovery.img must be packed by twrp/pack-recovery.sh.
-BOARD_KERNEL_BASE := 0x81608000
+BOARD_KERNEL_BASE := 0x81600000
 BOARD_KERNEL_PAGESIZE := 2048
 BOARD_RAMDISK_OFFSET := 0x00F00000
 BOARD_KERNEL_TAGS_OFFSET := 0x00000100
+
+# mkbootimg only applies the offsets if they are passed explicitly.
+BOARD_MKBOOTIMG_ARGS += --ramdisk_offset $(BOARD_RAMDISK_OFFSET)
+BOARD_MKBOOTIMG_ARGS += --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 
 # TWRP does not build a kernel; it packs the prebuilt zImage produced by
 # ./build-twrp.sh in the kernel repo. twrp/build-recovery.sh copies it here.
@@ -117,9 +138,24 @@ TW_EXCLUDE_SUPERSU := true
 # bridge off avoids the /dev/__properties__ rename dance in twinstall.cpp.
 TW_NO_LEGACY_PROPS := true
 
-TW_USE_TOOLBOX := true
+# Use busybox, not toolbox. This is what the twrp-4.4-deprecated manifest is
+# set up for: it deliberately comments out external/mksh, and TWRP's
+# prebuilt/Android.mk only pulls in mksh when TW_USE_TOOLBOX is true.
+# external/busybox is part of the manifest and provides busybox-full.links.
+TW_USE_TOOLBOX := false
 TW_ALWAYS_RMRF := true
-TW_DISABLE_TTF := false
+
+# --- Size trimming (6 MiB recovery partition) -----------------------------
+# Each of these removes a sizeable binary from the ramdisk:
+#   TTF off        -> libft2.so (321 KB) + RobotoCondensed-Regular.ttf (125 KB)
+#   no real sdcard -> parted (339 KB)
+#   no exfat       -> mkexfatfs, exfat-fuse, libexfat.so (146 KB)
+TW_DISABLE_TTF := true
+BOARD_HAS_NO_REAL_SDCARD := true
+TW_NO_EXFAT := true
+# exfat-fuse is gated by its own switch; without this the recovery module
+# still lists it as a dependency and the build fails.
+TW_NO_EXFAT_FUSE := true
 
 # There is a recovery partition, but TWRP cannot address it through the
 # fstab (raw offset access only). Leave this false so TWRP does not hide
