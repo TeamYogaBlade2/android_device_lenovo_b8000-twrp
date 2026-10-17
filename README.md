@@ -17,16 +17,20 @@ lenovo_b6000-8000_kernel_source/
 └── twrp/
     ├── kernel/
     │   └── twrp-kconfig-overlay         # the ONLY kernel-side change
-    └── device/lenovo/b8000f/
-        ├── BoardConfig.mk               # TWRP board flags
-        ├── twrp.fstab                   # partition map (TWRP format)
-        ├── init.recovery.mt6589.rc      # fb0 symlink + devtmpfs
-        ├── Android.mk                   # copies the rc into the ramdisk
-        └── AndroidBoard.mk              # minimal board definition
+    ├── device/lenovo/b8000f/
+    │   ├── BoardConfig.mk               # TWRP board flags
+    │   ├── twrp.fstab                   # partition map (TWRP format)
+    │   ├── init.recovery.mt6589.rc      # fb0 symlink + devtmpfs
+    │   ├── Android.mk                   # copies the rc into the ramdisk
+    │   └── AndroidBoard.mk              # minimal board definition
+    ├── pack-recovery.sh                 # validate + dd into the recovery slot
+    └── README.md                        # this file
 ```
 
 The TWRP source itself lives outside this repo at
 `/home/aa/source/twrp-android-4.4` (branch `android-4.4`).
+
+Community device trees surveyed during this port are listed in section 7.
 
 ---
 
@@ -41,27 +45,46 @@ The TWRP source itself lives outside this repo at
 | Touch | GT928 (I2C, input subsystem) | `CUSTOM_KERNEL_TOUCHPANEL` |
 | FB driver | `mtkfb`, standard fb_info -> `/dev/fb0`, RGB565 | `mediatek/kernel/drivers/video/mtkfb.c` |
 | Boot flow | MTK private `boot.img`; lk reads `misc` -> `ATAG_BOOT` | `uboot/arch/arm/lib/bootm.c` |
+| Recovery key | Volume-Up + Volume-Down at power on | community device tree READMEs |
 
-### eMMC partition map
+MT8125 is the marketing name; MT6589 is the platform the code is actually
+built against. Same relationship as MT8127/MT6582 and MT8392/MT6592.
 
-Raw (non-MBR) partitions, from
-`mediatek/platform/mt6589/kernel/drivers/dum-char/partition_define.c`:
+### 2.1 eMMC partition map
 
-| Name | Offset | Size |
-|---|---|---|
-| `bootimg` | `0x2780000` | 6 MB |
-| `recovery` | `0x2d80000` | 6 MB |
-| `misc` | `0x3980000` | 0.5 MB |
-| `logo` | `0x3a00000` | 3 MB |
+**The authoritative source is
+`mediatek/platform/mt6589/kernel/drivers/dum-char/partition_define.c`.**
 
-MBR partitions (from `MBR_EBR_px` / `recovery.fstab`):
+Its `partition_idx` field is the MBR partition number. This is confirmed
+twice in-tree:
 
-| Mount | Device |
-|---|---|
-| `/system` | `/dev/block/mmcblk0p3` |
-| `/cache` | `/dev/block/mmcblk0p4` |
-| `/data` | `/dev/block/mmcblk0p5` |
-| `/sdcard` | `/dev/block/mmcblk0p6` |
+* `mt_sd_misc.c`: `PartInfo[i].partition_idx == part->partno`
+* `dumchar.c` prints `/dev/block/mmcblk0p%d` (that same field) into
+  `/proc/dumchar_info`
+
+| Name | `partition_idx` | Device | Offset | Size |
+|---|---|---|---|---|
+| `bootimg` | 0 (raw) | `mmcblk0` + `0x2180000` | `0x2780000` | 6 MB |
+| `recovery` | 0 (raw) | `mmcblk0` + `0x2d20000` | `0x2d80000` | 6 MB |
+| `android` (system) | **5** | `/dev/block/mmcblk0p5` | `0x4780000` | 650 MB |
+| `cache` | **6** | `/dev/block/mmcblk0p6` | `0x2d180000` | 126 MB |
+| `usrdata` | **7** | `/dev/block/mmcblk0p7` | `0x34f80000` | 1 GB |
+| `fat` (sdcard) | **8** | `/dev/block/mmcblk0p8` | `0x74f80000` | rest |
+
+Two traps in this area:
+
+1. `mediatek/config/lenovo89_tb_x10_jb2/recovery.fstab` lists system/cache/
+   data/sdcard as `p3/p4/p5/p6`. That describes an **older MTK layout** and
+   does not match this kernel. Do not copy it.
+2. `drivers/mmc-host/part_info_emmc.c` holds a second, obsolete table
+   (`PartInfoEmmc`) whose `extern` in `mt_sd_misc.c` is commented out. Ignore
+   it.
+
+`bootimg` and `recovery` are not eMMC hardware boot partitions and there is
+no `mmcblk0boot0` node in this kernel — MTK switches `EXT_CSD[179]`
+`BOOT_PARTITION_ENABLE` by ioctl instead. The dumchar driver opens
+`/dev/block/mmcblk0` and seeks to
+`start_address - MBR_START_ADDR`, with `MBR_START_ADDR = 0x600000`.
 
 ---
 
@@ -79,6 +102,12 @@ Two approaches were tried:
 The decisive detail: `scripts/kconfig/conf.c` requires stdin/stdout/stderr to
 all be ttys, so *any* `.config` change triggers an interactive
 `silentoldconfig` that aborts in a non-tty. See 3.3.
+
+A third option — adding a `TWRP` layer to
+`mediatek/config/common/autoconfig/kconfig/config.mk` — was also tried and
+reverted. `mediatek/config/out/<project>/autoconfig/kconfig` is a shared
+intermediate that make only regenerates by mtime, so once cached the TWRP
+settings would leak into subsequent stock builds.
 
 ### 3.2 The overlay
 
@@ -109,7 +138,7 @@ script -qec "make -j$(nproc) zImage modules" /dev/null < /dev/null
 
 `script` allocates a pty, satisfying `check_stdin()`. Every prompt then falls
 back to its default, which is correct because the overlay sets the TWRP
-symbols explicitly.
+symbols explicitly and everything else keeps the stock value.
 
 ### 3.4 Build
 
@@ -146,15 +175,16 @@ Note the filename: TWRP's `twrp.cpp` renames `/etc/twrp.fstab` to
 `twrp.fstab`.
 
 ```
-/boot        emmc   /dev/block/mmcblk0boot0
-/recovery    emmc   /dev/block/mmcblk0boot0
-/system      ext4   /dev/block/mmcblk0p3
-/cache       ext4   /dev/block/mmcblk0p4
-/data        ext4   /dev/block/mmcblk0p5
-/sdcard      vfat   /dev/block/mmcblk0p6   flags=storage;display="SD card";storage
+/system      ext4   /dev/block/mmcblk0p5
+/cache       ext4   /dev/block/mmcblk0p6
+/data        ext4   /dev/block/mmcblk0p7
+/sdcard      vfat   /dev/block/mmcblk0p8   flags=storage;display="SD card";storage
 /external_sd vfat   /dev/block/mmcblk1p1  flags=storage;display="External SD";storage;removable
-/usb_otg     vfat   auto                   flags=storage;display="USB OTG";storage;removable
+/usb_otg     vfat   auto                  flags=storage;display="USB OTG";storage;removable
 ```
+
+`/boot` and `/recovery` are intentionally absent: `twrp.fstab` cannot express
+"`mmcblk0` plus a byte offset", which is the only way to reach them here.
 
 ### 4.2 Framebuffer symlink (no TWRP source patch)
 
@@ -169,8 +199,8 @@ on early-fs
 ```
 
 Pixel format matches by default: `mtkfb` initialises the fb with
-`bits_per_pixel = 16` and RGB565 offsets
-(`mtkfb.c:3075-3077`), which is exactly TWRP's `GGL_PIXEL_FORMAT_RGB_565`.
+`bits_per_pixel = 16` and RGB565 offsets (`mtkfb.c:3075-3077`), which is
+exactly TWRP's `GGL_PIXEL_FORMAT_RGB_565`.
 
 ### 4.3 Rotation
 
@@ -179,7 +209,21 @@ The stock LCD is mounted rotated 270 degrees
 `TW_ROTATION := 270`. If the touch axes come out swapped on device, try
 `0` / `90` / `180` — this is the one setting expected to need tuning.
 
-### 4.4 Features deliberately disabled
+### 4.4 Kernel image addresses
+
+`BoardConfig.mk` uses the MTK values, not the generic AOSP ones:
+
+| Symbol | Value |
+|---|---|
+| `BOARD_KERNEL_BASE` | `0x81608000` |
+| `BOARD_RAMDISK_OFFSET` | `0x00F00000` |
+| `BOARD_KERNEL_TAGS_OFFSET` | `0x00000100` |
+
+From `mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h`
+(`RIL_SIZE = 0x81600000`). The commonly seen `0x10000000` would be wrong on
+this device.
+
+### 4.5 Features deliberately disabled
 
 | Flag | Reason |
 |---|---|
@@ -214,21 +258,31 @@ covered.
 
 ## 6. Flashing
 
-The `recovery` partition is a raw MTK partition at byte offset `0x2d80000`,
-size 6 MB. It is **not** an MBR slot, so there is no `mmcblk0pN` for it.
+`twrp/pack-recovery.sh` handles this. Dry run by default, so nothing touches
+the device unless `--flash` is passed:
 
 ```sh
-# 1. build the kernel
-./build-twrp.sh b8000f
-
-# 2. build TWRP in the ROM tree (see below), producing recovery.img
-
-# 3. write ONLY the recovery partition
-adb shell "dd if=/sdcard/recovery.img of=/dev/block/mmcblk0 \
-    bs=512 seek=$((0x2d80000 / 512)) conv=notrunc"
+./build-twrp.sh b8000f                 # 1. kernel
+# 2. make recoveryimage in the ROM tree
+./twrp/pack-recovery.sh recovery.img            # validate + print commands
+./twrp/pack-recovery.sh recovery.img --flash    # push and dd
 ```
 
+What it does:
+
+* refuses images larger than 6291456 bytes (the 6 MB partition),
+* warns if the image does not start with the `ANDROID!` magic,
+* writes to `/dev/block/mmcblk0` at byte offset `0x2d20000`
+  (`seek=92416` with `bs=512`).
+
 `boot`, `system`, `data` are never written.
+
+### MTK ramdisk header
+
+Per the community device tree READMEs, MTK packs `recovery.img` differently:
+the `*-ramdisk.gz` carries a 512-byte prefix that must be stripped to get a
+standard gzip stream. This only matters if you reuse a stock MTK image; an
+image produced by `make recoveryimage` is already standard.
 
 ### Building TWRP itself
 
@@ -245,15 +299,40 @@ make recoveryimage
 
 ---
 
-## 7. Known open items
+## 7. Reference: existing community device trees
+
+Surveyed during this port. Both are useful, both contain errors worth
+knowing about.
+
+| Repo | Notes |
+|---|---|
+| `TeamYogaBlade/android_device_lenovo_b8000` (2014, 21 stars) | CM10.1/CM11 tree. Its `recovery.fstab` mirrors the *stock* MTK one (system=p3, cache=p4, data=p5, sdcard=p6), which does not match this kernel's table. Its README documents the MTK ramdisk header and the Volume-Up+Volume-Down recovery combo. Marked "EXPERIMENTAL AND NOT YET WORKING". |
+| `TeamYogaBlade2/android_device_lenovo_b8000` (2024) | Generated by "SebaUbuntu's TWRP device tree generator". Modern layout, but `lineage.dependencies` is empty and `extract-files.sh` references a non-existent `proprietary-files.txt`. Its `recovery.fstab` uses p6/p7/p8/p9, also wrong. `BOARD_KERNEL_BASE := 0x10000000` is the generic AOSP value; this device's lk uses `0x81608000`. Its `prebuilt/kernel` is a 3.3 MB zImage predating the TWRP config work here. |
+
+Both trees name the board `blade10_row_wifi`, consistent with the stock
+`ProjectConfig.mk`.
+
+### Searching for more ROMs
+
+Search **both** names: `MT6589` for kernel/recovery/build-tree work (it is
+the real platform code name, and has a far larger ecosystem), and `MT8125`
+to find sibling devices on the same silicon — ASUS ME173x (whose kernel repo
+is literally titled `[MT6589 - MT8125]`), Acer A1-810, Acer V370. `MT8389`
+is another alias for the same chip.
+
+---
+
+## 8. Known open items
 
 1. `TW_ROTATION` needs on-device tuning (candidates: 270 / 0 / 90 / 180).
 2. Touch axis mapping for GT928 in recovery is unverified.
 3. Backlight path `/sys/class/leds/lcd-backlight/brightness` is a guess;
    confirm against `mediatek/custom/lenovo89_tb_x10_jb2/kernel/leds/`.
 4. The 6 MB `recovery` partition may be tight for the full TWRP ramdisk;
-   if `recovery.img` exceeds it, trim the theme or drop fonts.
-5. B6000 support: `build-twrp.sh b6000` already works on the kernel side
+   `pack-recovery.sh` will refuse an oversized image rather than truncate.
+5. TWRP itself has not been compiled yet — that needs a full Android 4.4
+   ROM tree (section 6).
+6. B6000 support: `build-twrp.sh b6000` already works on the kernel side
    (B6000 and B8000 share every relevant kernel setting — verified by
    diffing `ProjectConfig.mk` for `CUSTOM_KERNEL_LCM`,
    `CUSTOM_KERNEL_TOUCHPANEL`, `LCM_WIDTH/HEIGHT`,

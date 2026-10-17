@@ -1,23 +1,53 @@
 # twrp.fstab for Lenovo Yoga Tablet 10 (B8000F, WiFi) — MT6589 / eMMC
 #
-# Partition layout is taken from the stock MTK partition table:
+# Partition numbering is taken from the kernel's own partition table, which
+# is authoritative:
 #   mediatek/platform/mt6589/kernel/drivers/dum-char/partition_define.c
-#   mediatek/custom/lenovo89_tb_x10_jb2/recovery.fstab
 #
-# NOTE: bootimg / recovery are raw MTK partitions (not MBR slots), while
-# system / cache / usrdata / fat are MBR partitions 3 / 4 / 5 / 6 on mmcblk0.
+# That table's `partition_idx` field is exactly the MBR partition number, as
+# used by mt_sd_misc.c:
+#     if (PartInfo[i].partition_idx != 0 &&
+#         PartInfo[i].partition_idx == part->partno)
+# and as printed by dumchar.c into /proc/dumchar_info:
+#     ... /dev/block/mmcblk0p%d   (partition_idx)
+#
+#   android (system) -> idx 5 -> /dev/block/mmcblk0p5
+#   cache            -> idx 6 -> /dev/block/mmcblk0p6
+#   usrdata (data)   -> idx 7 -> /dev/block/mmcblk0p7
+#   fat (sdcard)     -> idx 8 -> /dev/block/mmcblk0p8
+#
+# NOTE: the stock recovery.fstab in
+#   mediatek/config/lenovo89_tb_x10_jb2/recovery.fstab
+# uses p3/p4/p5/p6. Those are the numbers of an older MTK layout and do NOT
+# match this kernel's table. Trust partition_define.c.
+#
+# bootimg and recovery are raw MTK partitions (partition_idx == 0). They are
+# NOT eMMC hardware boot partitions and there is no mmcblk0boot0 node in this
+# 3.4 kernel (MTK switches EXT_CSD[179] BOOT_PARTITION_ENABLE via ioctl
+# instead of exposing boot partitions as block devices).
+#
+# The kernel reaches them through the dumchar driver
+# (mediatek/platform/mt6589/kernel/drivers/dum-char/), which opens
+# /dev/block/mmcblk0 and seeks to an absolute byte offset:
+#     start_address = PartInfo[i].start_address - MBR_START_ADDR
+# with MBR_START_ADDR = 6144*KB = 0x600000 (partition_define.h).
+#
+#   bootimg  : 0x2780000 - 0x600000 = 0x2180000  (6 MB)
+#   recovery : 0x2d80000 - 0x600000 = 0x2d20000  (6 MB)
+#
+# TWRP cannot express "mmcblk0 + offset" in twrp.fstab, so /boot and
+# /recovery are intentionally omitted here. Flashing those partitions is
+# done with dd against /dev/block/mmcblk0 from the TWRP shell/adb, see
+# pack-recovery.sh.
 #
 # Format:
 #   <mount_point>  <fs_type>  <block_device>  [flags]
 
-/boot       emmc   /dev/block/mmcblk0boot0
-/recovery   emmc   /dev/block/mmcblk0boot0
+/system     ext4   /dev/block/mmcblk0p5
+/cache      ext4   /dev/block/mmcblk0p6
+/data       ext4   /dev/block/mmcblk0p7
 
-/system     ext4   /dev/block/mmcblk0p3
-/cache      ext4   /dev/block/mmcblk0p4
-/data       ext4   /dev/block/mmcblk0p5
-
-/sdcard     vfat   /dev/block/mmcblk0p6     flags=storage;display="SD card";storage
+/sdcard     vfat   /dev/block/mmcblk0p8     flags=storage;display="SD card";storage
 /external_sd vfat  /dev/block/mmcblk1p1    flags=storage;display="External SD";storage;removable
 
 /usb_otg    vfat   auto                     flags=storage;display="USB OTG";storage;removable
