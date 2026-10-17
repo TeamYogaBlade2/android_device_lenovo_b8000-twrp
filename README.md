@@ -20,9 +20,12 @@ lenovo_b6000-8000_kernel_source/
     ├── device/lenovo/b8000f/
     │   ├── BoardConfig.mk               # TWRP board flags
     │   ├── twrp.fstab                   # partition map (TWRP format)
-    │   ├── init.recovery.mt6589.rc      # fb0 symlink + devtmpfs
-    │   ├── Android.mk                   # copies the rc into the ramdisk
-    │   └── AndroidBoard.mk              # minimal board definition
+    │   ├── init.recovery.mt6589.rc      # fb0 symlink
+    │   ├── device.mk                    # stages the rc into the ramdisk
+    │   ├── omni_b8000.mk                # product definition
+    │   ├── AndroidProducts.mk
+    │   └── vendorsetup.sh
+    ├── build-recovery.sh                # drives `make recoveryimage`
     ├── pack-recovery.sh                 # validate + dd into the recovery slot
     └── README.md                        # this file
 ```
@@ -227,12 +230,40 @@ Pixel format matches by default: `mtkfb` initialises the fb with
 `bits_per_pixel = 16` and RGB565 offsets (`mtkfb.c:3075-3077`), which is
 exactly TWRP's `GGL_PIXEL_FORMAT_RGB_565`.
 
-### 4.3 Rotation
+### 4.3 Resolution and rotation
 
-The stock LCD is mounted rotated 270 degrees
-(`MTK_LCM_PHYSICAL_ROTATION=270`), so `BoardConfig.mk` sets
-`TW_ROTATION := 270`. If the touch axes come out swapped on device, try
-`0` / `90` / `180` — this is the one setting expected to need tuning.
+TWRP's `android-4.4` branch has **no runtime rotation support at all**. It
+ships fixed asset sets under `gui/devices/<name>/` and selects one with
+`DEVICE_RESOLUTION`; `TW_THEME` and `TW_ROTATION` do not exist in this
+branch (both were checked against the source and are absent).
+
+The kernel framebuffer is **800x1280**:
+
+* the LCM driver declares `#define FRAME_WIDTH (800)` /
+  `#define FRAME_HEIGHT (1280)`
+  (`mediatek/custom/common/kernel/lcm/NT35521_N070ICN_GB1_V1/`),
+* the kernel only reacts to `MTK_LCM_PHYSICAL_ROTATION == "180"`
+  (`lcd_drv.c`, `dpi_drv.c`); the `270` value in `ProjectConfig.mk` is
+  consumed by Android userspace, not by mtkfb.
+
+So `BoardConfig.mk` sets `DEVICE_RESOLUTION := 800x1280`, which is in the
+branch's `PORTRAIT` list. TWRP's own `gui/Android.mk` then copies the
+portrait asset set.
+
+Open risk: if the panel is physically mounted such that panel-space "up" is
+90/270 degrees from device "up", the UI will appear sideways and there is no
+setting to fix it — `android-4.4` cannot rotate. The three ways out, in
+order of effort:
+
+1. Accept a portrait UI (hold the tablet rotated).
+2. Port the later TWRP rotation patch into `minuitwrp/graphics.c`
+   (rotate the framebuffer copy at flip time, and rotate pointer deltas).
+3. Drive mtkfb's `var->rotate` so the display controller does it in
+   hardware — `mtkfb_check_var()` already swaps xres/yres when
+   `var->rotate != 0`, but nothing currently sets it.
+
+Which of these is needed can only be answered on the device.
+
 
 ### 4.4 Kernel image addresses
 
@@ -257,6 +288,15 @@ this device.
 | `TW_NO_USB_STORAGE := true` | same |
 | `TARGET_USERIMAGES_USE_F2FS := false` | no f2fs in a 3.4 kernel |
 | `TW_EXCLUDE_ENCRYPTED_BACKUPS := true` | follows from no crypto |
+| `TW_NO_LEGACY_PROPS := true` | avoids the `/dev/__properties__` rename dance in `twinstall.cpp` |
+
+adb still works: `CONFIG_USB_FUNCTIONFS` is effectively compiled in because
+MTK's `drivers/usb/gadget/android.c` `#include`s `f_fs.c` directly.
+
+Variables that were **removed** from `BoardConfig.mk` because the
+`android-4.4` branch does not read them: `TW_THEME`, `TW_ROTATION`,
+`TW_DEFAULT_BRIGHTNESS`, `BOARD_HAS_NO_SELECT_BUTTON`.
+
 
 adb still works: FunctionFS is compiled into `g_android` (see 3.2).
 
@@ -304,10 +344,58 @@ What it does:
 
 ### 6.1 MTK ramdisk header
 
-Per the community device tree READMEs, MTK packs `recovery.img` differently:
-the `*-ramdisk.gz` carries a 512-byte prefix that must be stripped to get a
-standard gzip stream. This only matters if you reuse a stock MTK image; an
-image produced by `make recoveryimage` is already standard.
+Lenovo's own `build/core/Makefile` does this when producing `recovery.img`:
+
+```make
+$(hide) $(MKBOOTFS) $(TARGET_RECOVERY_ROOT_OUT) | $(MINIGZIP) > $(recovery_ramdisk)
+$(hide) mediatek/build/tools/mkimage $(PRODUCT_OUT)/ramdisk-recovery.img RECOVERY > $(PRODUCT_OUT)/ramdisk_recovery.img
+$(hide) mv $(PRODUCT_OUT)/ramdisk_recovery.img $(PRODUCT_OUT)/ramdisk-recovery.img
+$(hide) $(MKBOOTIMG) $(INTERNAL_RECOVERYIMAGE_ARGS) $(BOARD_MKBOOTIMG_ARGS) --output $@
+```
+
+So the shipped ramdisk section is `[512-byte MTK header][gzip cpio]`, and that is
+also why unpacking a stock image needs `dd bs=512 skip=1`.
+
+The **TWRP minimal manifest uses stock AOSP `build/core`**, which does not run
+that `mkimage` step, so `make recoveryimage` there produces a plain
+`[gzip cpio]` ramdisk.
+
+Whether that boots depends on how this device's lk loads the ramdisk. The
+kernel side does not help: `init/initramfs.c` is unmodified 3.4 code and
+`decompress_method()` would reject an MTK header as
+`"junk in compressed archive"`. So lk must be the one skipping it. The
+Lenovo KitKat drop ships `bootable/bootloader/lk/` but only `include/` and
+`lib/` — no `app/mt_boot`, so the behaviour cannot be read from source.
+
+Two possibilities:
+
+* lk checks for magic `0x58881688` and skips 512 bytes only when present —
+  then a plain AOSP ramdisk works unchanged.
+* lk unconditionally skips 512 bytes — then a plain ramdisk is corrupted and
+  we must re-add the MTK header.
+
+**How to settle it in one command** on the device, with a stock recovery dump:
+
+```sh
+# ramdisk_offset = pagesize(2048) + kernel_size from the boot header
+python3 - <<'PY'
+import struct
+d = open("stock-recovery.img","rb").read()
+magic, ksize, kaddr, rsize, raddr = struct.unpack_from("<8sIIII", d, 0)
+off = 2048 + ((ksize + 2047)//2048)*2048
+print("ramdisk starts at", off, "size", rsize)
+print("first 8 bytes:", d[off:off+8].hex())
+print("MTK header present:", d[off:off+4] == bytes.fromhex("88168858"))
+PY
+```
+
+`88168858` means the header is there. If lk turns out to need it, add the wrap
+back with `mediatek/build/tools/mkimage` (note: that tool is a 32-bit x86
+binary, so it needs `libc6:i386`) between `MKBOOTFS` and `MKBOOTIMG` in the
+build tree's `build/core/Makefile`.
+
+Since the fallback is a two-line build change, start with the plain AOSP image.
+
 
 ### 6.2 Build tree
 
@@ -426,14 +514,17 @@ is another alias for the same chip.
 
 ## 8. Known open items
 
-1. `TW_ROTATION` needs on-device tuning (candidates: 270 / 0 / 90 / 180).
+1. Screen orientation. The `android-4.4` branch cannot rotate, and the kernel
+   framebuffer is 800x1280 while the device is used landscape. If the UI
+   comes out sideways, one of the three options in section 4.3 is needed.
 2. Touch axis mapping for GT928 in recovery is unverified.
-3. Backlight path `/sys/class/leds/lcd-backlight/brightness` is a guess;
-   confirm against `mediatek/custom/lenovo89_tb_x10_jb2/kernel/leds/`.
+3. Backlight path is confirmed from the generated customer leds table
+   (`/sys/class/leds/lcd-backlight/brightness`, max 255), but actual
+   brightness control in recovery is untested.
 4. The 6 MB `recovery` partition may be tight for the full TWRP ramdisk;
    `pack-recovery.sh` will refuse an oversized image rather than truncate.
-5. TWRP itself has not been compiled yet — that needs a full Android 4.4
-   ROM tree (section 6).
+5. TWRP itself has not been compiled yet — the build tree is being fetched
+   into `/home/aa/source/twrp-4.4` (section 6.2).
 6. B6000 support: `build-twrp.sh b6000` already works on the kernel side
    (B6000 and B8000 share every relevant kernel setting — verified by
    diffing `ProjectConfig.mk` for `CUSTOM_KERNEL_LCM`,

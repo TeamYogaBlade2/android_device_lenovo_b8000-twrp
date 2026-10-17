@@ -1,11 +1,15 @@
-# BoardConfig for Lenovo Yoga Tablet 10 (B8000F, WiFi)
-# Target: MT6589 (MT8125) / Linux 3.4.5 / eMMC / RGB565 framebuffer
+# BoardConfig.mk — Lenovo Yoga Tablet 10 (B8000F, WiFi)
+# Target: MT6589 (MT8125), Linux 3.4.5, eMMC, RGB565 framebuffer
 #
-# This is a TWRP device-tree fragment. It is consumed by a full Android 4.4
-# ROM tree that provides system/core, bionic and external/*.
+# Consumed by a TWRP 4.4 build tree
+# (minimal-manifest-twrp/platform_manifest_twrp_omni, branch
+# twrp-4.4-deprecated). See twrp/README.md.
+#
+# Every variable below was checked against the android-4.4 TWRP source; the
+# ones that branch does not understand (TW_THEME, TW_ROTATION,
+# TW_DEFAULT_BRIGHTNESS, BOARD_HAS_NO_SELECT_BUTTON) are deliberately absent.
 
 # --- Architecture --------------------------------------------------------
-# MT6589 = Cortex-A7 quad, armeabi-v7a + NEON
 TARGET_ARCH := arm
 TARGET_ARCH_VARIANT := armv7-a-neon
 TARGET_CPU_ABI := armeabi-v7a
@@ -20,35 +24,72 @@ ALLOW_MISSING_DEPENDENCIES := true
 
 DEVICE_PATH := device/lenovo/b8000f
 
+# --- Recovery UI ---------------------------------------------------------
+# TWRP 4.4 has no runtime rotation support whatsoever; it ships fixed asset
+# sets selected by DEVICE_RESOLUTION.
+#
+# The kernel framebuffer is 800x1280: the LCM driver declares
+#   #define FRAME_WIDTH  (800)
+#   #define FRAME_HEIGHT (1280)
+# and the kernel only reacts to MTK_LCM_PHYSICAL_ROTATION == "180"
+# (lcd_drv.c / dpi_drv.c). The 270 value is applied by Android userspace
+# only. So the recovery surface to draw into is 800x1280.
+#
+# 800x1280 is in TWRP 4.4's PORTRAIT asset list, so the UI will be upright
+# when the tablet is held portrait. If it comes out sideways on the device,
+# that is the missing rotation support, not a wrong resolution — see
+# twrp/README.md "Known open items".
+DEVICE_RESOLUTION := 800x1280
+
+# mtkfb initialises the framebuffer with bits_per_pixel = 16 and RGB565
+# offsets (mtkfb.c), which is TWRP's default GGL_PIXEL_FORMAT_RGB_565. Do
+# not define RECOVERY_BGRA or RECOVERY_RGBX.
+RECOVERY_GRAPHICS_USE_LINELENGTH := true
+TW_NO_SCREEN_BLANK := true
+TW_SCREEN_BLANK_ON_BOOT := false
+
+# --- Backlight -----------------------------------------------------------
+# LED class device name comes from the generated customer leds table
+# (mediatek/custom/out/lenovo89_tb_x10_jb2/kernel/leds/cust_leds.c:
+#  {"lcd-backlight", ...}). Max level is 255 (LED_FULL in leds.c).
+TW_BRIGHTNESS_PATH := /sys/class/leds/lcd-backlight/brightness
+TW_MAX_BRIGHTNESS := 255
+
+# --- Storage -------------------------------------------------------------
+# /data lives on usrdata (mmcblk0p7) and internal storage is /data/media.
+RECOVERY_SDCARD_ON_DATA := true
+TW_INTERNAL_STORAGE_PATH := /data/media
+TW_INTERNAL_STORAGE_MOUNT_POINT := data
+TW_EXTERNAL_STORAGE_PATH := /sdcard
+TW_EXTERNAL_STORAGE_MOUNT_POINT := sdcard
+
+# --- Recovery fstab ------------------------------------------------------
+TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/twrp.fstab
+
 # --- Kernel image layout (MTK values, NOT the generic AOSP ones) ---------
-# The MTK lk/uboot on this device loads images at RIL_SIZE + offset with
-# RIL_SIZE = 0x81600000 (see
-# mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h):
+# The MTK lk/uboot loads images at RIL_SIZE + offset with
+# RIL_SIZE = 0x81600000
+# (mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h):
 #   CFG_BOOTIMG_LOAD_ADDR = 0x81608000
 #   CFG_RAMDISK_LOAD_ADDR = 0x816F0000
 #   CFG_BOOTARGS_ADDR     = 0x81600100
-# Note that a generic AOSP value such as 0x10000000 would be wrong here.
-# These are documented for the pack-recovery.sh flow; TWRP itself does not
-# consume BOARD_KERNEL_BASE because we ship a prebuilt kernel image.
+# TWRP itself does not consume these (we ship a prebuilt kernel), but they
+# document how recovery.img must be packed by twrp/pack-recovery.sh.
 BOARD_KERNEL_BASE := 0x81608000
 BOARD_KERNEL_PAGESIZE := 2048
 BOARD_RAMDISK_OFFSET := 0x00F00000
 BOARD_KERNEL_TAGS_OFFSET := 0x00000100
-BOARD_MKBOOTIMG_ARGS += --base $(BOARD_KERNEL_BASE)
-BOARD_MKBOOTIMG_ARGS += --ramdisk_offset $(BOARD_RAMDISK_OFFSET)
-BOARD_MKBOOTIMG_ARGS += --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 
-# --- Partitions ---------------------------------------------------------
-# Sizes come from the kernel partition table
-# (mediatek/platform/mt6589/kernel/drivers/dum-char/partition_define.c):
-#   bootimg  6 MB (6291456)
-#   recovery 6 MB (6291456)
-#   android  650 MB (681574400)
-#   cache    126 MB (132120576)
-#   usrdata  1 GB   (1073741824)
-# NOTE: bootimg and recovery are raw MTK partitions accessed as an absolute
-# byte offset into /dev/block/mmcblk0, not as mmcblk0pN slots, so they are
-# not listed in twrp.fstab.
+# TWRP does not build a kernel; it packs the prebuilt zImage produced by
+# ./build-twrp.sh in the kernel repo. twrp/build-recovery.sh copies it here.
+TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/zImage
+BOARD_KERNEL_IMAGE_NAME := zImage
+
+# --- Partitions ----------------------------------------------------------
+# Sizes from
+# mediatek/platform/mt6589/kernel/drivers/dum-char/partition_define.c.
+# bootimg and recovery are raw MTK partitions reached as an absolute byte
+# offset into /dev/block/mmcblk0, so they are not in twrp.fstab.
 BOARD_FLASH_BLOCK_SIZE := 131072
 BOARD_BOOTIMAGE_PARTITION_SIZE := 6291456
 BOARD_RECOVERYIMAGE_PARTITION_SIZE := 6291456
@@ -56,53 +97,31 @@ BOARD_HAS_LARGE_FILESYSTEM := true
 BOARD_SYSTEMIMAGE_PARTITION_TYPE := ext4
 BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE := ext4
 
-# --- Recovery ---
-TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/twrp.fstab
+# --- Features ------------------------------------------------------------
+TARGET_USERIMAGES_USE_EXT4 := true
+# No f2fs in a 3.4 kernel.
+TARGET_USERIMAGES_USE_F2FS := false
 
-# UI
-TW_THEME := landscape_hdpi
-TW_NO_SCREEN_BLANK := true
-TW_SCREEN_BLANK_ON_BOOT := false
-# The stock LCM is mounted 270 degrees rotated (MTK_LCM_PHYSICAL_ROTATION=270)
-TW_ROTATION := 270
+# The stock ROM does not use FDE, and the kernel has no SELinux.
+TW_INCLUDE_CRYPTO := false
+TW_INCLUDE_JB_CRYPTO := false
+TW_EXCLUDE_ENCRYPTED_BACKUPS := true
 
-# Framebuffer: mtkfb exposes RGB565 (16bpp) on /dev/fb0
-RECOVERY_GRAPHICS_USE_LINELENGTH := true
-
-# Input
-BOARD_HAS_NO_SELECT_BUTTON := true
-TW_ALWAYS_RMRF := true
-
-# Backlight (MTK leds class)
-TW_BRIGHTNESS_PATH := /sys/class/leds/lcd-backlight/brightness
-TW_MAX_BRIGHTNESS := 255
-TW_DEFAULT_BRIGHTNESS := 160
-
-# Storage
-RECOVERY_SDCARD_ON_DATA := true
-TW_INTERNAL_STORAGE_PATH := /data/media
-TW_INTERNAL_STORAGE_MOUNT_POINT := data
-TW_EXTERNAL_STORAGE_PATH := /sdcard
-TW_EXTERNAL_STORAGE_MOUNT_POINT := sdcard
-
-# Do not use MTP: this 3.4 kernel's configfs/ffs support is incomplete
+# configfs/ffs in this 3.4 tree is not dependable for MTP or UMS, but adb
+# still works: MTK's g_android #includes f_fs.c directly.
 TW_NO_USB_STORAGE := true
 TW_EXCLUDE_MTP := true
 TW_EXCLUDE_SUPERSU := true
 
-# Crypto: the stock ROM does not use FDE on this device
-TW_INCLUDE_CRYPTO := false
-TW_INCLUDE_JB_CRYPTO := false
-TW_CRYPTO_SYSTEM_V1 := false
-TW_EXCLUDE_ENCRYPTED_BACKUPS := true
-
-# f2fs is not present in this 3.4 kernel
-TARGET_USERIMAGES_USE_F2FS := false
-TARGET_USERIMAGES_USE_EXT4 := true
-
-# Misc
+# This tree's userspace predates the legacy-property bridge; turning the
+# bridge off avoids the /dev/__properties__ rename dance in twinstall.cpp.
 TW_NO_LEGACY_PROPS := true
+
 TW_USE_TOOLBOX := true
-TW_HAS_NO_RECOVERY_PARTITION := false
-TW_FLASH_FROM_STORAGE := true
+TW_ALWAYS_RMRF := true
 TW_DISABLE_TTF := false
+
+# There is a recovery partition, but TWRP cannot address it through the
+# fstab (raw offset access only). Leave this false so TWRP does not hide
+# any UI; flashing is handled out of band by twrp/pack-recovery.sh.
+TW_HAS_NO_RECOVERY_PARTITION := false

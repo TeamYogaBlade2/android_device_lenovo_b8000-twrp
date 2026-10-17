@@ -2,26 +2,25 @@
 #
 # Imported by TWRP's etc/init.rc via:
 #     import /init.recovery.${ro.hardware}.rc
-# so this file name requires ro.hardware=mt6589 (set in Android.mk below).
+# so this file name requires ro.hardware=mt6589 (set in the product makefile).
 #
 # Purpose:
-#  1. Provide /dev/graphics/fb0 which TWRP's minuitwrp/graphics.c hardcodes.
-#  2. Make sure devtmpfs is mounted (defensive; the kernel now also
-#     auto-mounts it via CONFIG_DEVTMPFS_MOUNT).
+#  1. Provide /dev/graphics/fb0, which TWRP's minuitwrp/graphics.c hardcodes.
+#  2. Keep the symlink alive across the fs/post-fs stages.
+#
+# Valid triggers in AOSP 4.4 init are: early-init, init, fs, post-fs,
+# post-fs-data, boot. There is no "early-fs" trigger, so this file uses
+# "init" (after the kernel has mounted devtmpfs via
+# CONFIG_DEVTMPFS_MOUNT) and re-asserts in "fs".
+#
+# /dev/fb0 exists by this point: mtkfb is a platform driver probed during
+# machine init in mt_devs.c, before /init runs.
 
-on early-fs
-    # TWRP's minuitwrp/graphics.c opens "/dev/graphics/fb0", but the MTK
-    # mtkfb driver registers as /dev/fb0. Symlink instead of patching TWRP.
+on init
+    # mtkfb registers as /dev/fb0; TWRP opens /dev/graphics/fb0.
     mkdir /dev/graphics 0770 root graphics
     symlink /dev/fb0 /dev/graphics/fb0
 
 on fs
-    # Defensive: kernel should have done this already.
-    mount tmpfs tmpfs /dev mode=0755
     mkdir /dev/graphics 0770 root graphics
     symlink /dev/fb0 /dev/graphics/fb0
-
-    # /dev/input/eventX for the GT928 touchscreen is created by ueventd.
-
-on post-fs
-    # Nothing device specific; partitions are mounted by recovery itself.
