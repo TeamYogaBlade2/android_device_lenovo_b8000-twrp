@@ -1,0 +1,18 @@
+# TWRP-only kernel config entries (Lenovo Yoga B6000/B8000, MT6589).
+#
+# This is the single source of truth. build-twrp.sh overlays these entries
+# onto the stock generated .config at build time, so the shared MTK
+# generated kconfig and the stock .config are never modified.
+#
+# ueventd / init in TWRP needs devtmpfs
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+# TWRP init and openrecoveryscript rely on openat/fstatat
+CONFIG_FHANDLE=y
+
+# adb via functionfs (TWRP's init.rc mounts /dev/usb-ffs/adb)
+CONFIG_CONFIGFS_FS=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_FUNCTIONFS=y
+CONFIG_USB_LIBCOMPOSITE=y

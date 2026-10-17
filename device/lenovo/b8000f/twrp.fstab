@@ -1,0 +1,23 @@
+# twrp.fstab for Lenovo Yoga Tablet 10 (B8000F, WiFi) — MT6589 / eMMC
+#
+# Partition layout is taken from the stock MTK partition table:
+#   mediatek/platform/mt6589/kernel/drivers/dum-char/partition_define.c
+#   mediatek/custom/lenovo89_tb_x10_jb2/recovery.fstab
+#
+# NOTE: bootimg / recovery are raw MTK partitions (not MBR slots), while
+# system / cache / usrdata / fat are MBR partitions 3 / 4 / 5 / 6 on mmcblk0.
+#
+# Format:
+#   <mount_point>  <fs_type>  <block_device>  [flags]
+
+/boot       emmc   /dev/block/mmcblk0boot0
+/recovery   emmc   /dev/block/mmcblk0boot0
+
+/system     ext4   /dev/block/mmcblk0p3
+/cache      ext4   /dev/block/mmcblk0p4
+/data       ext4   /dev/block/mmcblk0p5
+
+/sdcard     vfat   /dev/block/mmcblk0p6     flags=storage;display="SD card";storage
+/external_sd vfat  /dev/block/mmcblk1p1    flags=storage;display="External SD";storage;removable
+
+/usb_otg    vfat   auto                     flags=storage;display="USB OTG";storage;removable
