@@ -27,6 +27,7 @@ lenovo_b6000-8000_kernel_source/
     │   └── vendorsetup.sh
     ├── host-stubs/                      # java/javac/jar/dumpkey.py shims
     ├── build-recovery.sh                # drives `make recoveryimage`
+    ├── make-mtk-image.sh                # repacks into the format lk expects
     ├── pack-recovery.sh                 # validate + dd into the recovery slot
     └── README.md                        # this file
 ```
@@ -301,22 +302,38 @@ Which of these is needed can only be answered on the device.
 
 ### 4.4 Kernel image addresses
 
-`BoardConfig.mk` uses the MTK values, not the generic AOSP ones:
+**Settled by the stock image.** A `recovery.img` extracted from Lenovo's
+official flash package (`stock_recovery.img`, 5 376 000 bytes, gitignored -
+copy it out of the package to re-run the checks below) has:
 
-| Symbol | Value |
-|---|---|
-| `BOARD_KERNEL_BASE` | `0x81600000` |
-| `BOARD_RAMDISK_OFFSET` | `0x00F00000` |
-| `BOARD_KERNEL_TAGS_OFFSET` | `0x00000100` |
+```
+ANDROID! header
+  kernel_addr   0x10008000      <- AOSP defaults
+  ramdisk_addr  0x11000000
+  tags_addr     0x10000100
+  pagesize      2048
+kernel  section  [MTK hdr "KERNEL"  ][zImage]
+ramdisk section  [MTK hdr "RECOVERY"][cpio.gz]
+```
 
-`mkbootimg` computes `addr = base + offset` and the kernel offset defaults to
-`0x8000`, so the base is `RIL_SIZE` itself (`0x81600000`), which yields
-exactly `0x81608000` / `0x82500000` / `0x81600100`.
+Those are the generic AOSP values, not the `RIL_SIZE + offset` values from
+`mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h`
+(`CFG_BOOTIMG_LOAD_ADDR = 0x81608000`, `CFG_RAMDISK_LOAD_ADDR = 0x82500000`).
 
-From `mediatek/custom/lenovo89_tb_x10_jb2/uboot/inc/configs/ubconfigs.h`
-(`RIL_SIZE = 0x81600000`). The commonly seen `0x10000000` would be wrong on
-this device. Note that the build only applies the offsets if
-`BOARD_MKBOOTIMG_ARGS` passes them explicitly.
+They cannot be real DRAM addresses either way: this kernel's
+`mediatek/platform/mt6589/kernel/core/Makefile.boot` sets
+`zreladdr-y := 0x80008000`, so DRAM starts at `0x80000000` and `0x10008000`
+is below it. The zImage is relocatable (`start = 0` in its header) and
+decompresses itself to `0x80008000` regardless of where it was loaded.
+
+Conclusion: lk ignores the header addresses and uses its own compile-time
+constants, and Lenovo's build simply left mkbootimg at its defaults. The
+final image therefore reproduces the stock header verbatim via
+`twrp/make-mtk-image.sh`, which is zero-risk whatever lk actually does.
+
+`UBOOT`'s `ubconfigs.h` is not authoritative for this device: the README in
+this repository notes that "uboot had been phase out from jb", so lk is the
+bootloader.
 
 ### 4.5 Features deliberately disabled
 
@@ -394,11 +411,13 @@ covered.
 the device unless `--flash` is passed:
 
 ```sh
-./build-twrp.sh b8000f                 # 1. kernel
-# 2. make recoveryimage in the ROM tree
-./twrp/pack-recovery.sh recovery.img            # validate + print commands
-./twrp/pack-recovery.sh recovery.img --flash    # push and dd
+./build-twrp.sh b8000f
+./twrp/build-recovery.sh              # -> out/target/product/b8000/recovery-mtk.img
+./twrp/pack-recovery.sh <that image>            # validate + print commands
+./twrp/pack-recovery.sh <that image> --flash    # push and dd
 ```
+
+Flash `recovery-mtk.img`, not the intermediate `recovery.img`.
 
 What it does:
 
@@ -409,60 +428,47 @@ What it does:
 
 `boot`, `system`, `data` are never written.
 
-### 6.1 MTK ramdisk header
+### 6.1 MTK 512-byte payload headers (resolved)
 
-Lenovo's own `build/core/Makefile` does this when producing `recovery.img`:
+Confirmed from `stock_recovery.img` (extract it from Lenovo's official flash
+package; it is gitignored): **both** payloads inside the Android boot image
+carry MTK's `mkimage` header, not just the ramdisk.
 
-```make
-$(hide) $(MKBOOTFS) $(TARGET_RECOVERY_ROOT_OUT) | $(MINIGZIP) > $(recovery_ramdisk)
-$(hide) mediatek/build/tools/mkimage $(PRODUCT_OUT)/ramdisk-recovery.img RECOVERY > $(PRODUCT_OUT)/ramdisk_recovery.img
-$(hide) mv $(PRODUCT_OUT)/ramdisk_recovery.img $(PRODUCT_OUT)/ramdisk-recovery.img
-$(hide) $(MKBOOTIMG) $(INTERNAL_RECOVERYIMAGE_ARGS) $(BOARD_MKBOOTIMG_ARGS) --output $@
+```
+kernel  section: magic 0x58881688, size 4225992, name "KERNEL",   then zImage
+ramdisk section: magic 0x58881688, size 1144679, name "RECOVERY", then cpio.gz
 ```
 
-So the shipped ramdisk section is `[512-byte MTK header][gzip cpio]`, and that is
-also why unpacking a stock image needs `dd bs=512 skip=1`.
+Layout of one header: `u32 magic | u32 payload_size | char name[?]`, zero
+padded (0xff after the name in this build) to 512 bytes. The ANDROID!
+header's `kernel_size` / `ramdisk_size` include those 512 bytes, so
+`kernel_size - 512 == hdr.size` holds for both.
 
-The **TWRP minimal manifest uses stock AOSP `build/core`**, which does not run
-that `mkimage` step, so `make recoveryimage` there produces a plain
-`[gzip cpio]` ramdisk.
+**This wrap is mandatory.** The kernel cannot absorb it: `init/initramfs.c`
+in this tree is unmodified 3.4 and would report `"junk in compressed
+archive"` on a leading MTK header. So lk is the component that strips it, and
+it must therefore be present.
 
-Whether that boots depends on how this device's lk loads the ramdisk. The
-kernel side does not help: `init/initramfs.c` is unmodified 3.4 code and
-`decompress_method()` would reject an MTK header as
-`"junk in compressed archive"`. So lk must be the one skipping it. The
-Lenovo KitKat drop ships `bootable/bootloader/lk/` but only `include/` and
-`lib/` — no `app/mt_boot`, so the behaviour cannot be read from source.
+`twrp/make-mtk-image.sh` produces the final image:
 
-Two possibilities:
+1. `mediatek/build/tools/mkimage <zImage> KERNEL`
+2. `mediatek/build/tools/mkimage <ramdisk-recovery.img> RECOVERY`
+3. `mkbootimg` with the stock header values from section 4.4
 
-* lk checks for magic `0x58881688` and skips 512 bytes only when present —
-  then a plain AOSP ramdisk works unchanged.
-* lk unconditionally skips 512 bytes — then a plain ramdisk is corrupted and
-  we must re-add the MTK header.
+`mediatek/build/tools/mkimage` is a 32-bit x86 ELF, but it runs on this host
+(the 32-bit runtime libraries it needs are present even though the 32-bit
+*development* headers are not).
 
-**How to settle it in one command** on the device, with a stock recovery dump:
+Verified structural match against the stock image:
 
-```sh
-# ramdisk_offset = pagesize(2048) + kernel_size from the boot header
-python3 - <<'PY'
-import struct
-d = open("stock-recovery.img","rb").read()
-magic, ksize, kaddr, rsize, raddr = struct.unpack_from("<8sIIII", d, 0)
-off = 2048 + ((ksize + 2047)//2048)*2048
-print("ramdisk starts at", off, "size", rsize)
-print("first 8 bytes:", d[off:off+8].hex())
-print("MTK header present:", d[off:off+4] == bytes.fromhex("88168858"))
-PY
-```
-
-`88168858` means the header is there. If lk turns out to need it, add the wrap
-back with `mediatek/build/tools/mkimage` (note: that tool is a 32-bit x86
-binary, so it needs `libc6:i386`) between `MKBOOTFS` and `MKBOOTIMG` in the
-build tree's `build/core/Makefile`.
-
-Since the fallback is a two-line build change, start with the plain AOSP image.
-
+| | stock | ours |
+|---|---|---|
+| magic / pagesize | `ANDROID!` / 2048 | same |
+| header addresses | `0x10008000` / `0x11000000` / `0x10000100` | same |
+| kernel MTK header | `KERNEL`, size = `ksize - 512` | same |
+| ramdisk MTK header | `RECOVERY`, size = `rsize - 512` | same |
+| ramdisk payload | gzip (`1f8b`) | same |
+| zImage magic / start | `0x016f2818` / `0` (relocatable) | same |
 
 ### 6.2 Build tree
 
@@ -522,8 +528,8 @@ Everything environment-specific is handled by `twrp/build-recovery.sh`:
 
 ```sh
 ./build-twrp.sh b8000f      # kernel, with the TWRP overlay
-./twrp/build-recovery.sh    # device tree + shims + make recoveryimage
-./twrp/pack-recovery.sh /home/aa/source/twrp-4.4/out/target/product/b8000/recovery.img
+./twrp/build-recovery.sh    # device tree + shims + make recoveryimage + MTK repack
+./twrp/pack-recovery.sh /home/aa/source/twrp-4.4/out/target/product/b8000/recovery-mtk.img --flash
 ```
 
 Five workarounds, all idempotent:
@@ -539,18 +545,17 @@ Five workarounds, all idempotent:
 `make recoveryimage` stays Java-free: no Java source is compiled, so the
 shims never have to emit a class file.
 
-Expected result:
+The build produces two files: `recovery.img` (plain AOSP, intermediate) and
+`recovery-mtk.img` (the flashable one, with MTK payload headers). The latter
+is verified against the stock image as described in section 6.1:
 
 ```
 magic   ANDROID!
-kernel  0x81608000  3563488 bytes
-ramdisk 0x82500000  2623965 bytes
-tags    0x81600100
-size    6191104 / 6291456 bytes  (slack 100352)
+kernel  0x10008000  3564000 bytes   (512 B MTK header + zImage)
+ramdisk 0x11000000  2624492 bytes   (512 B MTK header + cpio.gz)
+tags    0x10000100
+size    6193152 / 6291456 bytes  (slack 98304)
 ```
-
-Those addresses match `ubconfigs.h` exactly (`CFG_BOOTIMG_LOAD_ADDR`,
-`CFG_RAMDISK_LOAD_ADDR`, `CFG_BOOTARGS_ADDR`).
 
 ---
 
@@ -613,31 +618,40 @@ is another alias for the same chip.
 
 ## 8. Status and open items
 
-Built and measured on 2026-10-18:
+Built and verified on 2026-10-18:
 
 | Artefact | Size | Notes |
 |---|---|---|
 | `kernel/arch/arm/boot/zImage` | 3 563 488 B | LZMA, no `KALLSYMS_ALL` |
-| `recovery.img` | 6 191 104 B | fits 6 291 456 with 100 352 B slack |
-| zImage load address | `0x81608000` | matches `CFG_BOOTIMG_LOAD_ADDR` |
-| ramdisk load address | `0x82500000` | matches `CFG_RAMDISK_LOAD_ADDR` |
-| tags address | `0x81600100` | matches `CFG_BOOTARGS_ADDR` |
-| ramdisk payload | gzip, no MTK header | see section 6.1 |
+| `recovery.img` (raw AOSP) | 6 191 104 B | intermediate, not for flashing |
+| `recovery-mtk.img` (flash this) | 6 193 152 B | fits 6 291 456 with 98 304 B slack |
+| header addresses | `0x10008000` / `0x11000000` / `0x10000100` | matches the stock image |
+| payload headers | `KERNEL` / `RECOVERY`, 512 B each | matches the stock image |
+| ramdisk payload | gzip | matches the stock image |
 
-Not yet verified on hardware:
+Everything that could be established without the device has been:
+
+* partition map, cross-checked four ways (section 2.1)
+* ANDROID! header values and MTK payload headers, against
+  `stock_recovery.img` (sections 4.4 and 6.1)
+* zImage format and relocatability, against the stock zImage
+* build reproducibility, from a clean tree
+
+Still needs the device:
 
 1. **Screen orientation.** The `android-4.4` branch cannot rotate, and the
    kernel framebuffer is 800x1280 while the device is normally held
    landscape. If the UI comes out sideways, one of the three options in
    section 4.3 is needed. This is the most likely thing to need work.
-2. **MTK ramdisk header.** Section 6.1 explains why lk may or may not skip
-   512 bytes. A one-command check against a stock recovery dump decides it.
-3. Touch axis mapping for GT928 in recovery.
-4. Backlight control in recovery (path and range are confirmed, behaviour is
+2. Touch axis mapping for GT928 in recovery.
+3. Backlight control in recovery (path and range are confirmed, behaviour is
    not).
-5. Whether the stock kernel's `fb0` exists before TWRP's `on init` runs; if
-   the symlink is created before mtkfb probes, the `on fs` re-assert covers
-   it, but this is worth checking in `dmesg`.
+4. Whether `fb0` exists before TWRP's `on init` runs. The `on fs` block
+   re-asserts the symlink, so a late probe should still be covered, but this
+   is worth checking in `dmesg`.
+5. Whether the 6 MB partition really is 6 MB on this unit. `PART_SIZE_RECOVERY`
+   in the kernel source and the official image size (5 376 000 B) are both
+   consistent with it.
 
 B6000 support: `build-twrp.sh b6000` already works on the kernel side
 (B6000 and B8000 share every relevant kernel setting - verified by diffing

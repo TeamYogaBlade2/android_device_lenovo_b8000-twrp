@@ -18,15 +18,16 @@
 #         recovery : 0x2d80000 - 0x600000 = 0x2d20000
 #
 # Usage:
-#   ./pack-recovery.sh <recovery.img> [--flash]
+#   ./pack-recovery.sh <recovery-mtk.img> [--flash]
 #
-#   <recovery.img>  an Android boot image (kernel + TWRP ramdisk), produced
-#                   by `make recoveryimage` in the ROM tree
-#   --flash         also push it to the device and dd it into place
-#                   (requires adb and a booted device or TWRP)
+#   <recovery-mtk.img>  produced by twrp/build-recovery.sh. Note that the
+#                       intermediate plain recovery.img is NOT flashable:
+#                       lk expects MTK 512-byte headers on both payloads.
+#   --flash             push it to the device and dd it into place
+#                       (requires adb and a booted device or TWRP)
 #
 # Without --flash the script only validates the image and prints the exact
-# commands to run, so nothing happens to the device by accident.
+# commands, so nothing happens to the device by accident.
 
 set -e
 
@@ -34,7 +35,7 @@ cd "$(dirname "$0")"
 
 IMG="${1:-}"
 if [ -z "$IMG" ] || [ ! -f "$IMG" ]; then
-    echo "Usage: $0 <recovery.img> [--flash]" >&2
+    echo "Usage: $0 <recovery-mtk.img> [--flash]" >&2
     exit 1
 fi
 DO_FLASH=no
@@ -53,18 +54,69 @@ if [ "$IMG_SIZE" -gt "$PARTITION_SIZE" ]; then
 fi
 
 echo "recovery image : $IMG ($IMG_SIZE bytes, limit $PARTITION_SIZE)"
-echo "target         : $BLOCK @ byte offset 0x$(printf %x $RECOVERY_OFFSET)"
+echo "target         : $BLOCK @ byte offset 0x$(printf %x "$RECOVERY_OFFSET")"
 
 # --- verify it is an Android boot image ----------------------------------
-# mkbootimg writes magic "ANDROID!" at offset 0 (hex 41 4e 44 52 4f 49 44 21).
-# Read via od so that NUL bytes in a non-Android image cannot trip up
-# bash command substitution.
+# mkbootimg writes magic "ANDROID!" at offset 0 (41 4e 44 52 4f 49 44 21).
+# Read via od so NUL bytes in a foreign image cannot trip up command
+# substitution.
 MAGIC_HEX=$(od -An -tx1 -N8 "$IMG" | tr -d ' \n')
 if [ "$MAGIC_HEX" != "414e44524f494421" ]; then
-    echo "WARNING: magic at offset 0 is 0x$MAGIC_HEX, expected 0x414e44524f494421" >&2
-    echo "         ('ANDROID!'). MTK's own recovery.img format puts a 512-byte" >&2
-    echo "         header on the ramdisk; see twrp/README.md section 6." >&2
+    echo "ERROR: magic at offset 0 is 0x$MAGIC_HEX, expected 0x414e44524f494421" >&2
+    echo "       ('ANDROID!'). Refusing to write a non-boot-image." >&2
+    echo "       MTK download-agent images start with 0x88168858 and must not" >&2
+    echo "       be dd'd into the recovery partition." >&2
+    exit 1
 fi
+
+# --- verify the MTK payload headers --------------------------------------
+# The stock image carries a 512-byte mkimage header on BOTH payloads, and lk
+# is believed to strip it; see twrp/README.md section 6.1. A plain AOSP
+# image would then be corrupted, so warn rather than flash silently.
+MTK_INFO=$(python3 - "$IMG" <<'PYEOF'
+import struct
+import sys
+
+d = open(sys.argv[1], "rb").read()
+try:
+    _, ks, _, rs, _, _, _, _, ps = struct.unpack_from("<8sIIIIIIII", d, 0)
+except struct.error:
+    print("skip")
+    raise SystemExit
+
+koff = ps
+roff = ps + ((ks + ps - 1) // ps) * ps
+
+if roff + 512 > len(d):
+    print("skip")
+    raise SystemExit
+
+kmagic = struct.unpack_from("<I", d, koff)[0]
+rmagic = struct.unpack_from("<I", d, roff)[0]
+
+
+def name(off):
+    return d[off + 8:off + 40].split(b"\0")[0].decode(errors="replace")
+
+
+if kmagic == 0x58881688 and rmagic == 0x58881688:
+    print("ok %s+%s" % (name(koff), name(roff)))
+else:
+    print("missing")
+PYEOF
+)
+
+case "$MTK_INFO" in
+    ok*)
+        echo "MTK payloads   : $(echo "$MTK_INFO" | cut -d' ' -f2-)"
+        ;;
+    *)
+        echo "WARNING: kernel and ramdisk do not both carry the MTK 512-byte" >&2
+        echo "         header. The stock image does, and lk is believed to strip" >&2
+        echo "         it, so this image may not boot." >&2
+        echo "         Repack with twrp/make-mtk-image.sh." >&2
+        ;;
+esac
 
 # --- the actual write ----------------------------------------------------
 if [ "$DO_FLASH" = "yes" ]; then

@@ -118,27 +118,23 @@ lunch omni_b8000-eng
 
 make -j"$JOBS" recoveryimage
 
-OUT=$TREE/out/target/product/b8000/recovery.img
-[ -f "$OUT" ] || { echo "ERROR: build finished but $OUT is missing" >&2; exit 1; }
+RAW=$TREE/out/target/product/b8000/recovery.img
+RAMDISK=$TREE/out/target/product/b8000/ramdisk-recovery.img
+[ -f "$RAW" ]     || { echo "ERROR: build finished but $RAW is missing" >&2; exit 1; }
+[ -f "$RAMDISK" ] || { echo "ERROR: build finished but $RAMDISK is missing" >&2; exit 1; }
 
-SIZE=$(stat -c %s "$OUT")
-LIMIT=6291456
-python3 - "$OUT" "$SIZE" "$LIMIT" <<'PY'
-import struct, sys
-path, size, limit = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-d = open(path, "rb").read()
-magic, ks, ka, rs, ra, _, _, tags, ps = struct.unpack_from("<8sIIIIIIII", d, 0)
-print()
-print("**** recovery.img: %s ****" % path)
-print("     magic   %s" % magic.decode(errors="replace"))
-print("     kernel  0x%08x  %d bytes" % (ka, ks))
-print("     ramdisk 0x%08x  %d bytes" % (ra, rs))
-print("     tags    0x%08x" % tags)
-print("     size    %d / %d bytes  (slack %d)" % (size, limit, limit - size))
-if size > limit:
-    print("     ERROR: does not fit the recovery partition")
-    sys.exit(1)
-PY
-
+# The AOSP build produces a plain boot image. This device's lk additionally
+# expects MTK's 512-byte mkimage header on both the kernel and the ramdisk
+# (confirmed against a recovery.img from Lenovo's official flash package),
+# so repack before anyone tries to flash it.
+OUT=$TREE/out/target/product/b8000/recovery-mtk.img
 echo
-echo "**** next: ./twrp/pack-recovery.sh $OUT   (dry run, then --flash) ****"
+echo "--- repacking into the MTK format lk expects"
+MKBOOTIMG=$TREE/out/host/linux-x86/bin/mkbootimg \
+    "$SRC/make-mtk-image.sh" "$KERNEL" "$RAMDISK" "$OUT" || exit 1
+
+cat <<EOF
+
+**** flashable image: $OUT ****
+**** flash with: ./twrp/pack-recovery.sh $OUT --flash ****
+EOF
