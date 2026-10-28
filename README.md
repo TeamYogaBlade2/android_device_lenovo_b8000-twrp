@@ -7,6 +7,62 @@ The primary goal is a working TWRP **without disturbing the stock system**:
 the `boot` partition and the stock boot flow are left completely untouched,
 and TWRP is installed into the already-existing 6 MB `recovery` partition.
 
+**Status: working.** Display, touch, adb and no watchdog reset, verified on
+the device.
+
+---
+
+## 0. How this port works (read this first)
+
+**TWRP runs on the stock kernel. No kernel is compiled for it.**
+
+The panel is a Himax HX8896-A01. The stock kernel drives it as
+`cm_hx8896a01_dsi_vdo` through MTK's KitKat "LCM auto detect" framework:
+
+```
+$ strings <stock kernel> | grep -E '8896|LCM Auto Detect'
+cm_hx8896a01_dsi_vdo
+cm_hx8896a01_dsi_vdo_boe
+[LCM Auto Detect], we have %d lcm drivers built in
+[LCM Specified]	[%s]
+mtkfb_find_lcm_driver
+```
+
+and the bootloader passes it on the command line:
+
+```
+lcm=1-cm_hx8896a01_dsi_vdo fps=6002 lcm_type=1 pl_t=3455 lk_t=2041
+```
+
+That driver is in **neither** open-source drop:
+
+* the 4.2.2 drop uses the older JB static-LCM framework, where one driver is
+  fixed at compile time (`NT35521_N070ICN_GB1_V1`, set by `ProjectConfig.mk`)
+  and there is no `lcm=` parsing at all — it physically cannot select this
+  panel;
+* the 4.4 drop has the right framework but does not ship the driver, and it
+  does not compile either: `arch/arm/include/asm/setup.h` includes
+  `mach/dfo_boot.h` and `mach/mt_devinfo.h`, neither of which exists
+  anywhere in the package.
+
+A locally built kernel therefore lights the backlight and then trips the MTK
+watchdog about 30 s later. That was measured, not inferred: it happened with
+our kernel plus the stock ramdisk, so the fault was on the kernel side.
+
+The shipped image is therefore:
+
+| Part | Source |
+|---|---|
+| kernel | the unmodified `zImage` lifted out of `stock_recovery.img` |
+| ramdisk | TWRP's, trimmed to fit (section 4.6) |
+| addresses | `0x10008000` / `0x11000000` / `0x10000100`, 2048-byte pages |
+
+Build it with `./twrp/build-stockkernel-twrp.sh`.
+
+Section 3 documents the kernel work done before the panel problem was found.
+It is retained because it is accurate and because `build-twrp.sh` is still
+useful, but **it is not part of the TWRP build any more**.
+
 ---
 
 ## 1. Repository layout
@@ -47,7 +103,7 @@ Community device trees surveyed during this port are listed in section 7.
 | SoC | MT8125, compiled as MT6589 | `ProjectConfig.mk`: `MTK_PLATFORM=MT6589` |
 | Kernel | Linux 3.4.5, ARMv7-A SMP 4-core | `kernel/Makefile` |
 | Storage | eMMC, MBR + EBR, `CONFIG_MSDOS_PARTITION=y` | `partition_define.c` |
-| Panel | NT35521, 800x1280, rotation 270 | `CUSTOM_KERNEL_LCM`, `LCM_WIDTH/HEIGHT` |
+| Panel | **Himax HX8896-A01**, 800x1280 native, mounted rotated 270, framebuffer 1280x800 | `linux,fb0` on the device + `lcm=1-cm_hx8896a01_dsi_vdo` on the kernel command line; `ProjectConfig.mk` is stale here (it names `NT35521_N070ICN_GB1_V1`) |
 | Touch | GT928 (I2C, input subsystem) | `CUSTOM_KERNEL_TOUCHPANEL` |
 | FB driver | `mtkfb`, standard fb_info -> `/dev/fb0`, RGB565 | `mediatek/kernel/drivers/video/mtkfb.c` |
 | Boot flow | MTK private `boot.img`; lk reads `misc` -> `ATAG_BOOT` | `uboot/arch/arm/lib/bootm.c` |
@@ -119,7 +175,17 @@ no `mmcblk0boot0` node in this kernel — MTK switches `EXT_CSD[179]`
 
 ---
 
-## 3. Kernel side
+## 3. Kernel side (superseded — TWRP uses the stock kernel)
+
+> **None of this is used by the TWRP build.** See section 0. It is kept
+> because the technique is reusable and because the failure analysis was
+> correct as far as it went — it simply could not fix the display, because
+> the panel driver does not exist in either source drop.
+>
+> `build-twrp.sh` still builds a kernel from this tree and still works, and
+> `KERNEL_TREE=` lets it build the 4.4 drop instead (which fails on the
+> missing headers). What it cannot do is produce a kernel that lights this
+> panel.
 
 ### 3.1 Why an overlay instead of a defconfig
 
@@ -270,34 +336,57 @@ exactly TWRP's `GGL_PIXEL_FORMAT_RGB_565`.
 TWRP's `android-4.4` branch has **no runtime rotation support at all**. It
 ships fixed asset sets under `gui/devices/<name>/` and selects one with
 `DEVICE_RESOLUTION`; `TW_THEME` and `TW_ROTATION` do not exist in this
-branch (both were checked against the source and are absent).
+branch. A device that needs software rotation needs a patch to
+`minuitwrp/graphics.c`, which this port does not have.
 
-The kernel framebuffer is **800x1280**:
+**Settled on the device, with TWRP running on the stock kernel:**
 
-* the LCM driver declares `#define FRAME_WIDTH (800)` /
-  `#define FRAME_HEIGHT (1280)`
-  (`mediatek/custom/common/kernel/lcm/NT35521_N070ICN_GB1_V1/`),
-* the kernel only reacts to `MTK_LCM_PHYSICAL_ROTATION == "180"`
-  (`lcd_drv.c`, `dpi_drv.c`); the `270` value in `ProjectConfig.mk` is
-  consumed by Android userspace, not by mtkfb.
+```
+/sys/class/graphics/fb0/virtual_size     -> 1280,1600
+/sys/class/graphics/fb0/stride           -> 2560
+/sys/class/graphics/fb0/bits_per_pixel   -> 16
+```
 
-So `BoardConfig.mk` sets `DEVICE_RESOLUTION := 800x1280`, which is in the
-branch's `PORTRAIT` list. TWRP's own `gui/Android.mk` then copies the
-portrait asset set.
+Reading that:
 
-Open risk: if the panel is physically mounted such that panel-space "up" is
-90/270 degrees from device "up", the UI will appear sideways and there is no
-setting to fix it — `android-4.4` cannot rotate. The three ways out, in
-order of effort:
+* stride 2560 bytes / 2 bytes per pixel (RGB565) = **1280 pixels per line**;
+* `yres_virtual` is twice `yres` because minuitwrp double buffers, so the
+  visible framebuffer is **1280x800, landscape**.
 
-1. Accept a portrait UI (hold the tablet rotated).
-2. Port the later TWRP rotation patch into `minuitwrp/graphics.c`
-   (rotate the framebuffer copy at flip time, and rotate pointer deltas).
-3. Drive mtkfb's `var->rotate` so the display controller does it in
-   hardware — `mtkfb_check_var()` already swaps xres/yres when
-   `var->rotate != 0`, but nothing currently sets it.
+That is consistent with the kernel: `mtkfb_check_var()` swaps the geometry
+for a rotated panel,
 
-Which of these is needed can only be answered on the device.
+```c
+switch (var->rotate) {
+case 0: case 180:
+    var->xres = MTK_FB_XRES;  var->yres = MTK_FB_YRES;  break;
+case 90: case 270:
+    var->xres = MTK_FB_YRES;  var->yres = MTK_FB_XRES;  break;
+}
+```
+
+and `ProjectConfig.mk` sets `MTK_LCM_PHYSICAL_ROTATION=270` with
+`LCM_WIDTH=800`, `LCM_HEIGHT=1280`.
+
+So `BoardConfig.mk` sets `DEVICE_RESOLUTION := 1280x800`, which is in the
+branch's `LANDSCAPE` list. `ui.xml` then includes `landscape.xml` and the
+assets come from `gui/devices/1280x800/res/`.
+
+**How the wrong value presented, for future reference.** With the earlier
+`800x1280` (portrait) theme, the UI came out undamaged, not stretched, but
+confined to the left 800 px and clipped below 800 lines — exactly the
+signature of a portrait asset set drawn into a landscape framebuffer. If a
+port is reported as "sideways but not distorted", check
+`/sys/class/graphics/fb0/virtual_size` first.
+
+**Touch needs no adjustment.** TWRP derives pointer coordinates from the same
+framebuffer geometry that it draws with, so changing the theme does not
+change the mapping. Confirmed on the device.
+
+One leftover to be aware of: the build does not clean
+`TARGET_RECOVERY_ROOT_OUT/res/` when `DEVICE_RESOLUTION` changes, so a stale
+`res/portrait.xml` survives a theme switch. `twrp/slim-ramdisk.py` drops it
+explicitly.
 
 
 ### 4.4 Kernel image addresses
@@ -356,26 +445,31 @@ Variables that were **removed** from `BoardConfig.mk` because the
 
 ### 4.6 Size trimming
 
-The recovery partition is 6291456 bytes and `mkbootimg` output must stay
-below the build system's own limit of 6217728 bytes (it reserves two
-`BOARD_FLASH_BLOCK_SIZE`-scaled blocks — a NAND concept applied here because
-`BOARD_NAND_PAGE_SIZE := 2048 -s 64` is inherited from MTK's board config).
+The recovery partition is 6 291 456 bytes (`mmcblk0p4`, confirmed with
+`/proc/partitions` on the device). The stock kernel is 4 226 504 bytes of
+zImage, which leaves roughly 2.06 MB for the ramdisk — and TWRP's stock
+ramdisk is 2 623 982 bytes gzipped, so about 565 KB has to go.
 
-Budget after the kernel work in section 3.2:
+Recompression does not help: the stock kernel ships no LZMA or XZ initramfs
+decoder (checked against the kernel binary: only gzip and LZO strings are
+present), and LZO compresses worse than gzip.
+
+Current budget:
 
 | Item | Bytes |
 |---|---|
 | recovery partition | 6 291 456 |
-| assert limit | 6 217 728 |
-| LZMA zImage | 3 563 488 |
-| ramdisk (gzip) | 2 623 965 |
-| **final image** | **6 191 104** (slack 100 352) |
+| kernel, stock, MTK-wrapped | 4 227 016 |
+| ramdisk, gzip, MTK-wrapped | 2 015 567 |
+| **final image** | **6 246 400** (slack 45 056) |
 
-Ramdisk items removed to get there:
+Two layers of trimming are in play.
+
+**Build switches** (in `BoardConfig.mk`, they stop files being produced):
 
 | Switch | Removes |
 |---|---|
-| `TW_DISABLE_TTF := true` | `libft2.so` (321 KB) + `RobotoCondensed-Regular.ttf` (125 KB) |
+| `TW_DISABLE_TTF := true` | `libft2.so` (321 KB) + the `.ttf` fonts (125 KB) |
 | `BOARD_HAS_NO_REAL_SDCARD := true` | `parted` (339 KB) |
 | `TW_NO_EXFAT := true` | `mkexfatfs`, `libexfat.so` (48 KB) |
 | `TW_NO_EXFAT_FUSE := true` | `exfat-fuse` (98 KB) |
@@ -383,6 +477,46 @@ Ramdisk items removed to get there:
 `TW_NO_EXFAT_FUSE` has its own switch: setting only `TW_NO_EXFAT` still
 leaves `exfat-fuse` in `LOCAL_ADDITIONAL_DEPENDENCIES` and the build fails
 with "No rule to make target 'exfat-fuse'".
+
+**`twrp/slim-ramdisk.py`**, run by `build-stockkernel-twrp.sh`, which edits
+the newc cpio stream in place. Editing in place matters: unpacking to a
+directory and repacking loses inode numbers, uid/gid and mtimes unless done
+as root, and this host has no root. The script only touches the entries it
+lists; everything else keeps its original header bytes.
+
+| Dropped | Why |
+|---|---|
+| `healthd` | TWRP reads `/sys/class/power_supply` itself; its two `init.rc` references are removed too |
+| `dosfsck`, `mkdosfs`, `dosfslabel` | only reached from `gui/action.cpp:752`, guarded by `Path_Exists`. Cost: cannot format a card as FAT |
+| `e2fsck`, `mke2fs`, `tune2fs`, `libext2_*` | ~174 KB. `recovery` does not link `libext2fs`; only these three tools do. Formatting still works via `make_ext4fs` (`libext4_utils`). Cost: the Repair menu item |
+| `sepolicy`, `*_contexts` | the stock kernel is `CONFIG_SECURITY=n`, there is no SELinux. `libselinux.so` stays, `recovery` links it |
+| `erase_image`, `flash_image`, `dump_image` | MTK bml/mtd helpers; this is pure eMMC and TWRP writes images itself |
+| `libutils`, `libbmlutils`, `libflashutils`, `libmmcutils`, `libusbhost` | nothing in the ramdisk resolves them |
+| `res/portrait.xml` | stale artifact of the previous `DEVICE_RESOLUTION` |
+| `keyboard1-4.png` → 64-colour palette | 260 KB → 102 KB of already-compressed PNG that gzip cannot touch; flat UI artwork, visually identical |
+| `curtain.jpg` → quality 40 | 54 KB → 24 KB. It is drawn 1:1 at 1280x800 (`gui.cpp` `curtainSet()`), so it cannot be scaled down |
+
+**`libdl.so` and `liblog.so` must stay.** No top-level binary has them in
+`DT_NEEDED`, but `libc.so` itself does, so the linker needs them. The first
+version of this script removed them; the dependency audit caught it.
+
+**Two removals were wrong and were reverted after TWRP ran:**
+
+* `pigz` — `twrpTar.cpp:853` forks it (`execlp("pigz", "pigz", "-", NULL)`)
+  to compress backups, and `sbin/gzip`, `sbin/gunzip` and `sbin/unpigz` are
+  symlinks into it. Without it, compressed backups fail silently.
+* `toolbox` — the build points `sbin/ls`, `getprop`, `setprop`, `start`,
+  `stop`, `restorecon`, `setenforce`, `chcon`, `runcon` and the
+  `set/getsebool` pairs at toolbox, **not** at busybox. Removing it leaves
+  12 dangling symlinks and takes `ls` out of the TWRP shell.
+
+Because of those two, `build-stockkernel-twrp.sh` now ends with a
+dangling-symlink audit of the cpio it just packed, and fails the build if any
+remain.
+
+Not fitted, and not planned: `/data` decryption. The device has full-disk
+encryption on, which needs `TW_INCLUDE_CRYPTO` and `libcrypto.so` from
+`external/openssl` — over a megabyte, against 45 KB of slack.
 
 ---
 
@@ -411,13 +545,17 @@ covered.
 the device unless `--flash` is passed:
 
 ```sh
-./build-twrp.sh b8000f
-./twrp/build-recovery.sh              # -> out/target/product/b8000/recovery-mtk.img
-./twrp/pack-recovery.sh <that image>            # validate + print commands
-./twrp/pack-recovery.sh <that image> --flash    # push and dd
+./twrp/build-recovery.sh              # builds TWRP + device tree, needs a zImage
+./twrp/build-stockkernel-twrp.sh      # <- the flashable image
 ```
 
-Flash `recovery-mtk.img`, not the intermediate `recovery.img`.
+`build-recovery.sh` still needs *some* zImage to exist because
+`TARGET_PREBUILT_KERNEL` is set, but its kernel never reaches the device:
+`build-stockkernel-twrp.sh` discards it and substitutes the stock kernel
+(section 0). Build one once with `./build-twrp.sh b8000f` if the tree has
+none, or point `TARGET_PREBUILT_KERNEL` anywhere.
+
+Flash `twrp/out/twrp-stockkernel-b8000f.img`.
 
 What it does:
 
@@ -464,11 +602,23 @@ model:
 | `misc` | `0x03980000` | `0x03380000` | 105472 |
 | `android` | `0x04780000` | `0x04180000` | 134144 |
 
+**Get a root shell first.** This firmware has no `su`; on the Android side
+root comes from the `iovyroot` exploit and every privileged command has to be
+wrapped in it:
+
+```sh
+adb shell /data/local/tmp/iovyroot "dd if=/dev/block/mmcblk0 of=/sdcard/x.img ..."
+```
+
+From an already-running TWRP that is unnecessary — TWRP's `adbd` is root, so
+plain `adb shell "..."` works. Flashing from inside TWRP is the easier route
+and is what was used during bring-up.
+
 **Back up the stock recovery first** (6 MB):
 
 ```sh
-adb shell su -c "dd if=/dev/block/mmcblk0 of=/sdcard/stock-recovery-backup.img \
-    bs=512 skip=80896 count=12288"
+adb shell /data/local/tmp/iovyroot "dd if=/dev/block/mmcblk0 \
+    of=/sdcard/stock-recovery-backup.img bs=512 skip=80896 count=12288"
 adb pull /sdcard/stock-recovery-backup.img
 ```
 
@@ -477,22 +627,20 @@ adb pull /sdcard/stock-recovery-backup.img
 **Flash TWRP:**
 
 ```sh
-adb push recovery-mtk.img /sdcard/recovery-mtk.img
-adb shell su -c "dd if=/sdcard/recovery-mtk.img of=/dev/block/mmcblk0 \
-    bs=512 seek=80896 conv=notrunc"
+adb push twrp/out/twrp-stockkernel-b8000f.img /sdcard/twrp.img
+adb shell /data/local/tmp/iovyroot "dd if=/sdcard/twrp.img \
+    of=/dev/block/mmcblk0 bs=512 seek=80896 conv=notrunc"
 ```
 
 `conv=notrunc` matters: without it `dd` truncates the block device.
 
-**Verify the write landed** (read it back on the device, then compare on the
-host - piping binary through `adb shell` can mangle newlines):
+**Verify the write landed** by reading back exactly the image length
+(6 246 400 / 512 = 12199 sectors) and comparing:
 
 ```sh
-adb shell su -c "dd if=/dev/block/mmcblk0 of=/sdcard/readback.img \
-    bs=512 skip=80896 count=12288"
-adb pull /sdcard/readback.img /tmp/readback.img
-cmp /tmp/readback.img recovery-mtk.img && echo "match"
-adb shell rm -f /sdcard/readback.img
+adb shell /data/local/tmp/iovyroot "dd if=/dev/block/mmcblk0 bs=512 \
+    skip=80896 count=12199 | md5sum"
+md5sum twrp/out/twrp-stockkernel-b8000f.img
 ```
 
 **Always double-check the offset before writing.** Writing at the wrong
@@ -648,13 +796,17 @@ stalls on `external/clang` and friends. Synced size: ~4.1 GB.
 
 ### 6.5 Building
 
-Everything environment-specific is handled by `twrp/build-recovery.sh`:
+Everything environment-specific is handled by `twrp/build-recovery.sh`,
+and the flashable image is assembled by `twrp/build-stockkernel-twrp.sh`:
 
 ```sh
-./build-twrp.sh b8000f      # kernel, with the TWRP overlay
-./twrp/build-recovery.sh    # device tree + shims + make recoveryimage + MTK repack
-./twrp/pack-recovery.sh /home/aa/source/twrp-4.4/out/target/product/b8000/recovery-mtk.img --flash
+./twrp/build-recovery.sh            # TWRP source tree -> recovery/root + ramdisk-recovery.img
+./twrp/build-stockkernel-twrp.sh    # slim the ramdisk, graft the stock kernel, verify
 ```
+
+`build-recovery.sh` also produces `recovery-mtk.img` (our kernel + full
+TWRP ramdisk). It is an intermediate only: our kernel cannot drive this
+panel, and the ramdisk does not fit alongside the stock kernel.
 
 Five workarounds, all idempotent:
 
@@ -669,9 +821,9 @@ Five workarounds, all idempotent:
 `make recoveryimage` stays Java-free: no Java source is compiled, so the
 shims never have to emit a class file.
 
-The build produces two files: `recovery.img` (plain AOSP, intermediate) and
-`recovery-mtk.img` (the flashable one, with MTK payload headers). The latter
-is verified against the stock image as described in section 6.3:
+The build produces `recovery.img` (plain AOSP) and `recovery-mtk.img` (with
+MTK payload headers). `build-stockkernel-twrp.sh` re-checks the same layout
+on its own output, as described in section 6.3:
 
 ```
 magic   ANDROID!
@@ -742,44 +894,61 @@ is another alias for the same chip.
 
 ## 8. Status and open items
 
-Built and verified on 2026-10-18:
+**Working on the device as of 2026-10-28.**
 
 | Artefact | Size | Notes |
 |---|---|---|
-| `kernel/arch/arm/boot/zImage` | 3 563 488 B | LZMA, no `KALLSYMS_ALL` |
-| `recovery.img` (raw AOSP) | 6 191 104 B | intermediate, not for flashing |
-| `recovery-mtk.img` (flash this) | 6 193 152 B | fits 6 291 456 with 98 304 B slack |
+| `twrp/out/twrp-stockkernel-b8000f.img` | 6 246 400 B | flash this; 45 056 B slack |
+| kernel | 4 226 504 B | unmodified, lifted from `stock_recovery.img` |
+| ramdisk (gzip) | 2 015 055 B | after `slim-ramdisk.py` |
 | header addresses | `0x10008000` / `0x11000000` / `0x10000100` | matches the stock image |
 | payload headers | `KERNEL` / `RECOVERY`, 512 B each | matches the stock image |
-| ramdisk payload | gzip | matches the stock image |
 
-Everything that could be established without the device has been:
+Verified on the device:
 
-* partition map, cross-checked four ways (section 2.1)
-* ANDROID! header values and MTK payload headers, against
-  `stock_recovery.img` (sections 4.4 and 6.3)
-* zImage format and relocatability, against the stock zImage
-* build reproducibility, from a clean tree
+* boots to the TWRP UI, landscape 1280x800, fills the screen;
+* touch maps correctly with no adjustment;
+* `adb` enumerates and the shell has `ls`, `getprop`, `setprop`;
+* no watchdog reset — the stock kernel owns the WDT;
+* `/cache` (`mmcblk0p6`) mounts read-write.
 
-Still needs the device:
+Deliberately out of scope:
 
-1. **Screen orientation.** The `android-4.4` branch cannot rotate, and the
-   kernel framebuffer is 800x1280 while the device is normally held
-   landscape. If the UI comes out sideways, one of the three options in
-   section 4.3 is needed. This is the most likely thing to need work.
-2. Touch axis mapping for GT928 in recovery.
-3. Backlight control in recovery (path and range are confirmed, behaviour is
-   not).
-4. Whether `fb0` exists before TWRP's `on init` runs. The `on fs` block
-   re-asserts the symlink, so a late probe should still be covered, but this
-   is worth checking in `dmesg`.
-5. Whether the 6 MB partition really is 6 MB on this unit. `PART_SIZE_RECOVERY`
-   in the kernel source and the official image size (5 376 000 B) are both
-   consistent with it.
+* **`/data` is encrypted.** Full-disk encryption is enabled on this unit, so
+  TWRP cannot mount it; `mount -t ext4 /dev/block/mmcblk0p7 /data` returns
+  `Invalid argument`. Supporting it needs `TW_INCLUDE_CRYPTO` plus
+  `libcrypto.so` from `external/openssl`, which is over a megabyte against
+  45 KB of slack. Consequences: no internal-storage backups, and TWRP
+  settings do not persist across reboots. Backups need a microSD card
+  (`/external_sd`, `mmcblk1p1`) or USB OTG.
+* The Repair and format-as-FAT menu entries (section 4.6).
 
-B6000 support: `build-twrp.sh b6000` already works on the kernel side
-(B6000 and B8000 share every relevant kernel setting - verified by diffing
-`ProjectConfig.mk` for `CUSTOM_KERNEL_LCM`, `CUSTOM_KERNEL_TOUCHPANEL`,
-`LCM_WIDTH/HEIGHT`, `MTK_LCM_PHYSICAL_ROTATION`, `MTK_EMMC_SUPPORT` and
-`MTK_PLATFORM`, which are identical). A `twrp/device/lenovo/b6000/`
-directory still needs to be written out.
+Open items:
+
+1. **Stock recovery restore.** The stock system's `init.rc:1155` runs
+   `flash_recovery` → `/system/etc/install-recovery.sh`, which writes
+   `/system/recovery-from-boot.p` back over the recovery partition. TWRP
+   renames that file to `.bak` (`twrp.cpp:330`) but only if it can mount
+   `/system`. Check with
+
+   ```
+   adb shell "mount -t ext4 -o ro /dev/block/mmcblk0p5 /system && ls -l /system/recovery-from-boot.*"
+   ```
+
+   If only `.p` is present, rename it by hand. Note that checking before
+   `/system` is mounted proves nothing — the glob simply fails.
+2. **`/sdcard`.** `twrp.fstab` points it at `mmcblk0p8`, which does not exist
+   here: the partition table stops at `p7` and internal storage lives under
+   `/data/media`, which is encrypted anyway. The entry is dead until either
+   decryption or `TW_INTERNAL_STORAGE_PATH` is sorted out.
+3. **Backlight.** `TW_BRIGHTNESS_PATH` is
+   `/sys/class/leds/lcd-backlight/brightness` with `TW_MAX_BRIGHTNESS 255`
+   and the panel comes up lit, but the slider has not been exercised.
+
+B6000: `twrp/device/lenovo/b6000/` still needs to be written out. The
+relevant `ProjectConfig.mk` settings (`CUSTOM_KERNEL_LCM`,
+`CUSTOM_KERNEL_TOUCHPANEL`, `LCM_WIDTH/HEIGHT`,
+`MTK_LCM_PHYSICAL_ROTATION`, `MTK_EMMC_SUPPORT`, `MTK_PLATFORM`) are
+identical between the two projects, but the B6000 runs the same stock 4.4
+kernel, so the panel question from section 0 applies there too and has to be
+checked against that unit's own `lcd=` command line.
