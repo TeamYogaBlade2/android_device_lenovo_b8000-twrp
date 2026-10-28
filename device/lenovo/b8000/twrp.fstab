@@ -33,7 +33,7 @@
 # with MBR_START_ADDR = 6144*KB = 0x600000 (partition_define.h).
 #
 #   bootimg  : 0x2780000 - 0x600000 = 0x2180000  (6 MB)
-#   recovery : 0x2d80000 - 0x600000 = 0x2d20000  (6 MB)
+#   recovery : 0x2d80000 - 0x600000 = 0x2780000  (6 MB)
 #
 # TWRP cannot express "mmcblk0 + offset" in twrp.fstab, so /boot and
 # /recovery are intentionally omitted here. Flashing those partitions is

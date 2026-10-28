@@ -15,7 +15,7 @@
 #     with MBR_START_ADDR = 6144*KB = 0x600000.
 #     So the usable offsets are:
 #         bootimg  : 0x2780000 - 0x600000 = 0x2180000
-#         recovery : 0x2d80000 - 0x600000 = 0x2d20000
+#         recovery : 0x2d80000 - 0x600000 = 0x2780000
 #
 # Usage:
 #   ./pack-recovery.sh <recovery-mtk.img> [--flash]
@@ -42,7 +42,7 @@ DO_FLASH=no
 [ "${2:-}" = "--flash" ] && DO_FLASH=yes
 
 BLOCK=/dev/block/mmcblk0
-RECOVERY_OFFSET=$((0x2d20000))   # 0x2d80000 - MBR_START_ADDR(0x600000)
+RECOVERY_OFFSET=$((0x2780000))   # 0x2d80000 - MBR_START_ADDR(0x600000)
 PARTITION_SIZE=6291456           # 6 MB, from partition_define.c
 
 # --- sanity checks -------------------------------------------------------
@@ -71,7 +71,7 @@ fi
 
 # --- verify the MTK payload headers --------------------------------------
 # The stock image carries a 512-byte mkimage header on BOTH payloads, and lk
-# is believed to strip it; see twrp/README.md section 6.1. A plain AOSP
+# is believed to strip it; see twrp/README.md section 6.3. A plain AOSP
 # image would then be corrupted, so warn rather than flash silently.
 MTK_INFO=$(python3 - "$IMG" <<'PYEOF'
 import struct

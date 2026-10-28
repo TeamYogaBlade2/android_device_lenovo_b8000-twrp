@@ -33,7 +33,7 @@ lenovo_b6000-8000_kernel_source/
 ```
 
 The build tree lives outside this repo at `/home/aa/source/twrp-4.4`
-(synced from the TWRP minimal manifest, see section 6.2), with the manifest
+(synced from the TWRP minimal manifest, see section 6.4), with the manifest
 repository at `/home/aa/source/twrp-4.4-manifest`.
 
 Community device trees surveyed during this port are listed in section 7.
@@ -71,7 +71,7 @@ twice in-tree:
 | Name | `partition_idx` | Device | Offset | Size |
 |---|---|---|---|---|
 | `bootimg` | 0 (raw) | `mmcblk0` + `0x2180000` | `0x2780000` | 6 MB |
-| `recovery` | 0 (raw) | `mmcblk0` + `0x2d20000` | `0x2d80000` | 6 MB |
+| `recovery` | 0 (raw) | `mmcblk0` + `0x2780000` | `0x2d80000` | 6 MB |
 | `android` (system) | **5** | `/dev/block/mmcblk0p5` | `0x4780000` | 650 MB |
 | `cache` | **6** | `/dev/block/mmcblk0p6` | `0x2d180000` | 126 MB |
 | `usrdata` | **7** | `/dev/block/mmcblk0p7` | `0x34f80000` | 1 GB |
@@ -422,13 +422,137 @@ Flash `recovery-mtk.img`, not the intermediate `recovery.img`.
 What it does:
 
 * refuses images larger than 6291456 bytes (the 6 MB partition),
-* warns if the image does not start with the `ANDROID!` magic,
-* writes to `/dev/block/mmcblk0` at byte offset `0x2d20000`
-  (`seek=92416` with `bs=512`).
+* refuses anything that does not start with `ANDROID!`,
+* warns when the payloads lack the MTK headers,
+* writes to `/dev/block/mmcblk0` at byte offset `0x2780000`
+  (`seek=80896` with `bs=512`).
 
-`boot`, `system`, `data` are never written.
+### 6.1 The exact dd commands
 
-### 6.1 MTK 512-byte payload headers (resolved)
+**Why the partition offset is not the scatter address.** MTK's scatter /
+partition table uses a logical address space where offset 0 is the preloader,
+which on eMMC actually lives in hardware boot partition 1. The kernel's
+dumchar driver therefore subtracts `MBR_START_ADDR` before touching the block
+device:
+
+```c
+case USER:
+    sprintf(dumchar_devices[i].actname, "/dev/block/mmcblk0");
+    dumchar_devices[i].start_address = PartInfo[i].start_address - MBR_START_ADDR;
+...
+    pos = *f_pos + dev->start_address;
+    vfs_read(fo->act_filp, buf, count, &pos);
+```
+
+`MBR_START_ADDR` is set at runtime from the `mbr` entry, i.e. `0x600000`.
+So for every partition:
+
+```
+mmcblk0 offset = scatter address - 0x600000
+```
+
+The table below checks out contiguous end-to-end
+(`offset + size == next offset` for every row), which is what confirms the
+model:
+
+| partition | scatter address | `mmcblk0` offset | `seek` @512 |
+|---|---|---|---|
+| `mbr` | `0x00600000` | `0x00000000` | 0 |
+| `bootimg` | `0x02780000` | `0x02180000` | 68608 |
+| **`recovery`** | **`0x02d80000`** | **`0x02780000`** | **80896** |
+| `sec_ro` | `0x03380000` | `0x02d80000` | 93184 |
+| `misc` | `0x03980000` | `0x03380000` | 105472 |
+| `android` | `0x04780000` | `0x04180000` | 134144 |
+
+**Back up the stock recovery first** (6 MB):
+
+```sh
+adb shell su -c "dd if=/dev/block/mmcblk0 of=/sdcard/stock-recovery-backup.img \
+    bs=512 skip=80896 count=12288"
+adb pull /sdcard/stock-recovery-backup.img
+```
+
+`count=12288` is `6291456 / 512`.
+
+**Flash TWRP:**
+
+```sh
+adb push recovery-mtk.img /sdcard/recovery-mtk.img
+adb shell su -c "dd if=/sdcard/recovery-mtk.img of=/dev/block/mmcblk0 \
+    bs=512 seek=80896 conv=notrunc"
+```
+
+`conv=notrunc` matters: without it `dd` truncates the block device.
+
+**Verify the write landed** (read it back on the device, then compare on the
+host - piping binary through `adb shell` can mangle newlines):
+
+```sh
+adb shell su -c "dd if=/dev/block/mmcblk0 of=/sdcard/readback.img \
+    bs=512 skip=80896 count=12288"
+adb pull /sdcard/readback.img /tmp/readback.img
+cmp /tmp/readback.img recovery-mtk.img && echo "match"
+adb shell rm -f /sdcard/readback.img
+```
+
+**Always double-check the offset before writing.** Writing at the wrong
+offset can destroy `sec_ro`, `misc`, `logo` or `system`; the recovery
+partition is only 6 MB wide.
+
+### 6.2 Why `fastboot flash recovery` does not work
+
+Two independent blockers, both visible in the LK sources in this tree.
+
+**1. LK does not allow fastboot to write the recovery partition.**
+`mediatek/custom/lenovo89_tb_x10_jb2/lk/inc/mt_partition.h`:
+
+```c
+struct part_name_map{
+	char fb_name[32];        /* partition name used by fastboot */
+	char r_name[32];         /* real partition name */
+	char *partition_type;
+	int partition_idx;
+	int is_support_erase;    /* partition support erase in fastboot */
+	int is_support_dl;       /* partition support download in fastboot */
+};
+```
+
+`lk/partition.c` sets, for `recovery`, both flags to 0:
+
+| partition | erase | download |
+|---|---|---|
+| `boot` | 1 | 1 |
+| `system` | 1 | 1 |
+| `cache` | 1 | 1 |
+| `userdata` | 1 | 1 |
+| **`recovery`** | **0** | **0** |
+| `misc`, `logo`, `preloader`, `uboot`, ... | 0 | 0 |
+
+**2. Getting into fastboot at all is impractical.**
+`lk/init.c` `fastboot_trigger()` offers two routes:
+
+```c
+if (Check_RTC_PDN1_bit13()) { g_boot_mode = FASTBOOT; ... }   /* RTC flag */
+
+while (get_timer(begin) < 50) {                               /* 50 ms window */
+    if (mtk_detect_key(MT_CAMERA_KEY)) { g_boot_mode = FASTBOOT; ... }
+}
+```
+
+The tablet has power and volume keys only; `mtk_kpd.h`'s wake-key list is
+`{ KEY_ENDCALL, KEY_POWER }` and there is no camera key, so the key route is
+unusable. The RTC route needs the running system to pre-set PDN1 bit 13
+(normally `adb reboot bootloader`), and this kernel contains no code that
+writes that bit.
+
+`fastboot_oem_register()` is an empty function, so there is no OEM command
+to work around either.
+
+Enabling fastboot for `recovery` would mean patching LK and reflashing the
+`uboot` partition. That is a bootloader-level change and a much larger risk
+than writing a 6 MB partition at a known offset, so this port does not do it.
+
+### 6.3 MTK 512-byte payload headers (resolved)
 
 Confirmed from `stock_recovery.img` (extract it from Lenovo's official flash
 package; it is gitignored): **both** payloads inside the Android boot image
@@ -470,7 +594,7 @@ Verified structural match against the stock image:
 | ramdisk payload | gzip (`1f8b`) | same |
 | zImage magic / start | `0x016f2818` / `0` (relocatable) | same |
 
-### 6.2 Build tree
+### 6.4 Build tree
 
 TWRP cannot be built standalone; it needs an Android 4.4 tree for
 `build/`, `system/core`, `bionic` and `external/*`.
@@ -522,7 +646,7 @@ repo sync -j2 -c --no-tags --no-clone-bundle
 in repo 2.69, and without it the full 2013-era history is fetched, which
 stalls on `external/clang` and friends. Synced size: ~4.1 GB.
 
-### 6.3 Building
+### 6.5 Building
 
 Everything environment-specific is handled by `twrp/build-recovery.sh`:
 
@@ -547,7 +671,7 @@ shims never have to emit a class file.
 
 The build produces two files: `recovery.img` (plain AOSP, intermediate) and
 `recovery-mtk.img` (the flashable one, with MTK payload headers). The latter
-is verified against the stock image as described in section 6.1:
+is verified against the stock image as described in section 6.3:
 
 ```
 magic   ANDROID!
@@ -600,7 +724,7 @@ So it still **cannot** build TWRP on its own. Its value is:
    need either.
 
 For the actual TWRP build, use the TWRP minimal manifest instead
-(section 6.1).
+(section 6.3).
 
 
 Both trees name the board `blade10_row_wifi`, consistent with the stock
@@ -633,7 +757,7 @@ Everything that could be established without the device has been:
 
 * partition map, cross-checked four ways (section 2.1)
 * ANDROID! header values and MTK payload headers, against
-  `stock_recovery.img` (sections 4.4 and 6.1)
+  `stock_recovery.img` (sections 4.4 and 6.3)
 * zImage format and relocatability, against the stock zImage
 * build reproducibility, from a clean tree
 

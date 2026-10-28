@@ -4,7 +4,7 @@
 # Prerequisites:
 #   1. ./build-twrp.sh b8000f        (kernel with TWRP config + size trims)
 #   2. a synced TWRP 4.4 tree, by default /home/aa/source/twrp-4.4
-#      (see twrp/README.md section 6.2)
+#      (see twrp/README.md section 6.4)
 #
 # This script is the single entry point: it installs the device tree, the
 # prebuilt kernel, and the host-tool shims the 2013-era build system needs on
@@ -36,7 +36,7 @@ done
 # --- sanity ---------------------------------------------------------------
 [ -d "$TREE/build/core" ] || {
     echo "ERROR: no Android build tree at $TREE" >&2
-    echo "       sync it first, see twrp/README.md section 6.2" >&2
+    echo "       sync it first, see twrp/README.md section 6.4" >&2
     exit 1
 }
 [ -f "$KERNEL" ] || {
