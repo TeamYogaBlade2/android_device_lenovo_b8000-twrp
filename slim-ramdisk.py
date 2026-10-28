@@ -36,13 +36,18 @@ import zlib
 # healthd      : TWRP reads /sys/class/power_supply directly; the binary is
 #                only there because it is inherited from AOSP's recovery.  Its
 #                two init.rc references are dropped below as well.
-# pigz         : parallel gzip.  TWRP compresses backups through zlib in
-#                twrpTar; pigz is only used by the (unused here) tar shell-out.
+# pigz         : KEPT.  twrpTar.cpp forks it when a backup is compressed
+#                (execlp("pigz", ...)), and twrpTarMain only advertises -z when
+#                /sbin/pigz exists.  Removing it silently breaks compressed
+#                backups, so it stays.  sbin/gzip, sbin/gunzip and
+#                sbin/unpigz are symlinks into it as well.
 # dosfs*       : vfat repair/format helpers.  The microSD card is already
 #                formatted and mounts without them; nothing in twrp.fstab needs
 #                them at boot time.
-# toolbox      : AOSP's toybox predecessor.  TWRP drives everything through
-#                busybox applets.
+# toolbox      : KEPT.  This is not a busybox applet: the build points
+#                sbin/ls, getprop, setprop, start, stop, restorecon, setenforce
+#                and friends at toolbox, not at busybox.  Dropping it leaves
+#                16 dangling symlinks and removes `ls` from the TWRP shell.
 # e2fsck/mke2fs/tune2fs + libext2_*
 #              : ~209 KB.  `recovery` does NOT link against libext2fs (only
 #                these three tools do); TWRP formats ext4 with make_ext4fs,
@@ -57,11 +62,9 @@ import zlib
 #                because `recovery` links against it.
 DROP_EXACT = [
     "sbin/healthd",
-    "sbin/pigz",
     "sbin/dosfsck",
     "sbin/mkdosfs",
     "sbin/dosfslabel",
-    "sbin/toolbox",
     "sbin/e2fsck",
     "sbin/mke2fs",
     "sbin/tune2fs",

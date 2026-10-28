@@ -98,6 +98,57 @@ sys.exit(0 if ok else 1)
 PY
 
 echo
+echo "--- 6. validate: no dangling symlinks in the ramdisk"
+python3 - "$IMG" <<'PY'
+import struct, sys, zlib, collections
+img = sys.argv[1]
+d = open(img, "rb").read()
+_, ksize, _, rsize, _, _, _, _, ps = struct.unpack_from("<8sIIIIIIII", d, 0)
+roff = ps + ((ksize + ps - 1) // ps) * ps
+cpio = zlib.decompress(d[roff + 512:roff + rsize], 16 + zlib.MAX_WBITS)
+
+def entries(blob):
+    off = 0
+    while True:
+        if blob[off:off + 6] != b"070701":
+            raise SystemExit("bad cpio magic at %d" % off)
+        f = [int(blob[off + 6 + i * 8:off + 6 + (i + 1) * 8], 16) for i in range(13)]
+        namesize, size = f[11], f[6]
+        name = blob[off + 110:off + 110 + namesize - 1].decode()
+        body = off + 110 + namesize
+        body += (4 - body % 4) % 4
+        data = blob[body:body + size]
+        if name == "TRAILER!!!":
+            return
+        yield name, f[1], data
+        off = body + size
+        off += (4 - off % 4) % 4
+
+nodes = {name: (mode, data) for name, mode, data in entries(cpio)}
+bad = []
+for name, (mode, data) in nodes.items():
+    if (mode & 0o170000) != 0o120000:          # S_IFLNK
+        continue
+    target = data.decode()
+    resolved = target.lstrip("/") if target.startswith("/") else \
+        (name.rsplit("/", 1)[0] + "/" + target if "/" in name else target)
+    parts = []
+    for c in resolved.split("/"):
+        if c == "..":
+            if parts:
+                parts.pop()
+        elif c and c != ".":
+            parts.append(c)
+    if "/".join(parts) not in nodes:
+        bad.append((name, target))
+if bad:
+    for name, target in sorted(bad):
+        print("  DANGLING %-16s -> %s" % (name, target))
+    sys.exit(1)
+print("  %d entries, symlinks all resolve (OK)" % len(nodes))
+PY
+
+echo
 echo "**** flashable: $IMG ****"
 if [ "$1" = "--flash" ]; then
     adb push "$IMG" /sdcard/twrp-recovery.img
