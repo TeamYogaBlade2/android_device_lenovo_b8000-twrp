@@ -103,8 +103,8 @@ Community device trees surveyed during this port are listed in section 7.
 | SoC | MT8125, compiled as MT6589 | `ProjectConfig.mk`: `MTK_PLATFORM=MT6589` |
 | Kernel | Linux 3.4.5, ARMv7-A SMP 4-core | `kernel/Makefile` |
 | Storage | eMMC, MBR + EBR, `CONFIG_MSDOS_PARTITION=y` | `partition_define.c` |
-| Panel | **Himax HX8896-A01**, 800x1280 native, mounted rotated 270, framebuffer 1280x800 | `linux,fb0` on the device + `lcm=1-cm_hx8896a01_dsi_vdo` on the kernel command line; `ProjectConfig.mk` is stale here (it names `NT35521_N070ICN_GB1_V1`) |
-| Touch | GT928 (I2C, input subsystem) | `CUSTOM_KERNEL_TOUCHPANEL` |
+| Panel | **Himax HX8896-A01** (BOE), 1280x800 native, no rotation | `/data/misc/ProjectConfig.mk` from the stock `system.img`, plus `fb0` on the device; the copy in this repo names `NT35521_N070ICN_GB1_V1` at 800x1280/270 and is wrong for this unit |
+| Touch | **S7300** (I2C, input subsystem) | `/data/misc/ProjectConfig.mk` from the stock image; this repo says `GT928`, which is why touch only works on the stock kernel |
 | FB driver | `mtkfb`, standard fb_info -> `/dev/fb0`, RGB565 | `mediatek/kernel/drivers/video/mtkfb.c` |
 | Boot flow | MTK private `boot.img`; lk reads `misc` -> `ATAG_BOOT` | `uboot/arch/arm/lib/bootm.c` |
 | Recovery key | Volume-Up + Volume-Down at power on | community device tree READMEs |
@@ -353,20 +353,28 @@ Reading that:
 * `yres_virtual` is twice `yres` because minuitwrp double buffers, so the
   visible framebuffer is **1280x800, landscape**.
 
-That is consistent with the kernel: `mtkfb_check_var()` swaps the geometry
-for a rotated panel,
+The device's *own* `ProjectConfig.mk` agrees. It is not the one in this repo
+— that one describes a different variant. The real values were recovered from
+the stock `system.img`, where the factory firmware keeps a copy at
+`/data/misc/ProjectConfig.mk`:
 
-```c
-switch (var->rotate) {
-case 0: case 180:
-    var->xres = MTK_FB_XRES;  var->yres = MTK_FB_YRES;  break;
-case 90: case 270:
-    var->xres = MTK_FB_YRES;  var->yres = MTK_FB_XRES;  break;
-}
+```
+LCM_WIDTH  = 1280
+LCM_HEIGHT = 800
+MTK_LCM_PHYSICAL_ROTATION = 0
+CUSTOM_KERNEL_LCM         = cm_hx8896a01_dsi_vdo cm_hx8896a01_dsi_vdo_boe
+CUSTOM_KERNEL_TOUCHPANEL  = S7300
+MTK_TABLET_HARDWARE       = mt8125
 ```
 
-and `ProjectConfig.mk` sets `MTK_LCM_PHYSICAL_ROTATION=270` with
-`LCM_WIDTH=800`, `LCM_HEIGHT=1280`.
+So there is **no rotation involved at all**: the panel is natively 1280x800
+landscape, mtkfb reports `MTK_FB_XRES`/`MTK_FB_YRES` directly with
+`var->rotate == 0`, and the swap path in `mtkfb_check_var()` is never taken.
+
+The tree in this repository claims `LCM_WIDTH=800`, `LCM_HEIGHT=1280`,
+`MTK_LCM_PHYSICAL_ROTATION=270` and `CUSTOM_KERNEL_TOUCHPANEL=GT928`. None of
+those describes this unit — see section 0 for why the stock kernel was used
+instead of trusting that tree.
 
 So `BoardConfig.mk` sets `DEVICE_RESOLUTION := 1280x800`, which is in the
 branch's `LANDSCAPE` list. `ui.xml` then includes `landscape.xml` and the
