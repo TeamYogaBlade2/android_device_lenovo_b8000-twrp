@@ -33,6 +33,12 @@ CONFIG_USB_LIBCOMPOSITE=y
 # change what lk has to do.
 # CONFIG_KERNEL_GZIP is not set
 CONFIG_KERNEL_LZMA=y
+# KERNEL_LZMA alone compresses the payload; the ARM self-decompressor picks
+# up decompress_unlzma.c unconditionally (arch/arm/boot/compressed/
+# decompress.c includes it under #ifdef CONFIG_KERNEL_LZMA), so this is not
+# needed for booting.  It is kept only so the kernel can also unpack an LZMA
+# initramfs; the stock kernel cannot, which is why the ramdisk stays gzip.
+CONFIG_DECOMPRESS_LZMA=y
 
 # KALLSYMS_ALL stores an entry for every symbol instead of only the exported
 # ones; it is a debugging convenience and costs a lot of image space.
