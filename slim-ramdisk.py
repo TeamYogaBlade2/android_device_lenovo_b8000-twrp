@@ -83,6 +83,11 @@ DROP_EXACT = [
     "file_contexts",
     "property_contexts",
     "seapp_contexts",
+    # Left over in TARGET_RECOVERY_ROOT_OUT from an earlier build with
+    # DEVICE_RESOLUTION=800x1280.  The UI now includes landscape.xml, so this
+    # file is never read; the build directory is not cleaned between theme
+    # changes.  Dropping it here keeps the image deterministic either way.
+    "res/portrait.xml",
 ]
 
 # ---------------------------------------------------------------------------

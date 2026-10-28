@@ -39,20 +39,27 @@ DEVICE_PATH := device/lenovo/b8000
 
 # --- Recovery UI ---------------------------------------------------------
 # TWRP 4.4 has no runtime rotation support whatsoever; it ships fixed asset
-# sets selected by DEVICE_RESOLUTION.
+# sets selected by DEVICE_RESOLUTION, so this has to match the framebuffer
+# geometry exactly.
 #
-# The kernel framebuffer is 800x1280: the LCM driver declares
-#   #define FRAME_WIDTH  (800)
-#   #define FRAME_HEIGHT (1280)
-# and the kernel only reacts to MTK_LCM_PHYSICAL_ROTATION == "180"
-# (lcd_drv.c / dpi_drv.c). The 270 value is applied by Android userspace
-# only. So the recovery surface to draw into is 800x1280.
+# The panel scans 800x1280 natively (LCM_WIDTH=800, LCM_HEIGHT=1280) but is
+# mounted rotated 270 degrees, and mtkfb reflects that through check_var():
 #
-# 800x1280 is in TWRP 4.4's PORTRAIT asset list, so the UI will be upright
-# when the tablet is held portrait. If it comes out sideways on the device,
-# that is the missing rotation support, not a wrong resolution — see
-# twrp/README.md "Known open items".
-DEVICE_RESOLUTION := 800x1280
+#     case 90: case 270:
+#         var->xres = MTK_FB_YRES;      // 1280
+#         var->yres = MTK_FB_XRES;      // 800
+#
+# so the framebuffer TWRP opens is 1280x800, landscape.  Measured on the
+# device: with a 800x1280 (portrait) theme the UI rendered undamaged but
+# left-aligned and clipped, i.e. 800 px wide inside 1280 and 1280 px tall
+# inside 800 -- exactly the signature of a portrait asset set on a landscape
+# framebuffer.
+#
+# 1280x800 is in TWRP 4.4's LANDSCAPE asset list (gui/Android.mk), which
+# pulls gui/devices/landscape/res/landscape.xml plus
+# gui/devices/1280x800/res/.  Touch coordinates need no adjustment: TWRP
+# derives them from the same framebuffer geometry that it draws with.
+DEVICE_RESOLUTION := 1280x800
 
 # mtkfb initialises the framebuffer with bits_per_pixel = 16 and RGB565
 # offsets (mtkfb.c), which is TWRP's default GGL_PIXEL_FORMAT_RGB_565. Do
