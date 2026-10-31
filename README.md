@@ -36,10 +36,15 @@ lcm=1-cm_hx8896a01_dsi_vdo fps=6002 lcm_type=1 pl_t=3455 lk_t=2041
 
 That driver is in **neither** open-source drop:
 
-* the 4.2.2 drop uses the older JB static-LCM framework, where one driver is
-  fixed at compile time (`NT35521_N070ICN_GB1_V1`, set by `ProjectConfig.mk`)
-  and there is no `lcm=` parsing at all — it physically cannot select this
-  panel;
+* the 4.2.2 drop ships only `NT35521_N070ICN_GB1_V1`. It *does* have the
+  KitKat display framework, including `disp_get_lcm_name_boot()` in
+  `mediatek/kernel/drivers/video/disp_drv.c`, which parses `lcm=<n>-<name>`
+  from the command line and looks the driver up by name
+  (`disp_drv_get_lcm_driver()`, strcmp on `.name`). With the device's
+  `lcm=1-cm_hx8896a01_dsi_vdo` and no driver of that name, the lookup
+  returns NULL and nothing is drawn. **Adding a driver with the right
+  `.name` is therefore sufficient** — `compare_id` is not needed on this
+  path;
 * the 4.4 drop has the right framework but does not ship the driver, and it
   does not compile either: `arch/arm/include/asm/setup.h` includes
   `mach/dfo_boot.h` and `mach/mt_devinfo.h`, neither of which exists
