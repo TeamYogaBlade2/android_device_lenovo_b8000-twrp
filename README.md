@@ -354,18 +354,30 @@ Reading that:
   visible framebuffer is **1280x800, landscape**.
 
 The device's *own* `ProjectConfig.mk` agrees. It is not the one in this repo
-— that one describes a different variant. The real values were recovered from
-the stock `system.img`, where the factory firmware keeps a copy at
-`/data/misc/ProjectConfig.mk`:
+— that one describes a different variant. The real values are in
+`target_bin/system.img` (the Lenovo flashing package whose `recovery.img` is
+byte-identical to `stock_recovery.img`), at byte offset ~346,094,744:
 
 ```
-LCM_WIDTH  = 1280
-LCM_HEIGHT = 800
-MTK_LCM_PHYSICAL_ROTATION = 0
-CUSTOM_KERNEL_LCM         = cm_hx8896a01_dsi_vdo cm_hx8896a01_dsi_vdo_boe
-CUSTOM_KERNEL_TOUCHPANEL  = S7300
-MTK_TABLET_HARDWARE       = mt8125
+LENOVO_BLADE10              = yes
+MTK_PLATFORM                = MT6589
+MTK_TABLET_HARDWARE         = mt8389
+MTK_EMMC_SUPPORT            = yes
+LCM_WIDTH                   = 1280
+LCM_HEIGHT                  = 800
+MTK_LCM_PHYSICAL_ROTATION   = 0
+CUSTOM_KERNEL_LCM           = cm_hx8896a01_dsi_vdo cm_hx8896a01_dsi_vdo_boe
+CUSTOM_LK_LCM               = cm_hx8896a01_dsi_vdo cm_hx8896a01_dsi_vdo_boe
+CUSTOM_UBOOT_LCM            = cm_hx8896a01_dsi_vdo cm_hx8896a01_dsi_vdo_boe
+CUSTOM_KERNEL_TOUCHPANEL    = S7300
+CUSTOM_KERNEL_ACCELEROMETER = bma056
+CUSTOM_KERNEL_ALSPS         = al3320x
 ```
+
+`target_bin/lk.bin` also contains `[LK/LCM] lcm_init() enter` alongside both
+panel driver names, so the panel's real initialisation happens in the
+bootloader; that is why the stock kernel's own `lcm_init()` is nothing but a
+power-on (verified by disassembly, see section 0).
 
 So there is **no rotation involved at all**: the panel is natively 1280x800
 landscape, mtkfb reports `MTK_FB_XRES`/`MTK_FB_YRES` directly with
