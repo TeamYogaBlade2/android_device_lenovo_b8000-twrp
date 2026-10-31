@@ -41,10 +41,16 @@ PAGESIZE=2048
 mkdir -p "$OUT" "$OUT/work"
 W=$OUT/work
 
-for f in "$SRC_IMG" "$RAMDISK" "$MKIMAGE" "$MKBOOTIMG"; do
+if [ -z "$SRC_ZIMAGE" ]; then SRC_CHECK="$SRC_IMG"; else SRC_CHECK="$SRC_ZIMAGE"; fi
+for f in "$SRC_CHECK" "$RAMDISK" "$MKIMAGE" "$MKBOOTIMG"; do
     [ -e "$f" ] || { echo "ERROR: missing $f" >&2; exit 1; }
 done
 
+if [ -n "$SRC_ZIMAGE" ]; then
+    echo "--- 1. kernel from $SRC_ZIMAGE (compiled)"
+    "$MKIMAGE" "$SRC_ZIMAGE" KERNEL > "$W/kernel.mtk"
+    ls -l "$SRC_ZIMAGE" | awk '{print "  zImage: " $5 " bytes"}'
+else
 echo "--- 1. kernel from $(basename "$SRC_IMG")"
 python3 - "$SRC_IMG" "$W/kernel.mtk" <<'PY'
 import struct, sys
@@ -57,6 +63,7 @@ assert magic == b"ANDROID!", magic
 open(dst, "wb").write(d[pagesize:pagesize + ksize])
 print("  stock kernel : %d bytes (addr 0x%08x)" % (ksize, kaddr))
 PY
+fi
 
 if [ "$SLIM" = "1" ]; then
     echo "--- 2. slim the TWRP ramdisk"
