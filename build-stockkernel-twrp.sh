@@ -19,11 +19,18 @@ set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 TWRP=${TWRP_TREE:-/home/aa/source/twrp-4.4}
 OUT=$REPO/twrp/out
-STOCK=$REPO/stock_recovery.img
+# Which image to take the kernel from. stock_recovery.img is the factory
+# package; rec.img is the recovery actually dumped from the device after
+# several OTAs, whose kernel is 900 KB smaller (different compression) and
+# therefore leaves far more room for the ramdisk.
+SRC_IMG=${SRC_IMG:-$STOCK}
+# SLIM=1 trims the ramdisk (needed only with the 4.2 MB factory kernel),
+# SLIM=0 ships TWRP's ramdisk untouched.
+SLIM=${SLIM:-1}
 RAMDISK=$TWRP/out/target/product/b8000/ramdisk-recovery.img
 MKIMAGE=$REPO/mediatek/build/tools/mkimage
 MKBOOTIMG=$TWRP/out/host/linux-x86/bin/mkbootimg
-IMG=$OUT/twrp-stockkernel-b8000f.img
+IMG=${IMG:-$OUT/twrp-stockkernel-b8000f.img}
 
 PART_LIMIT=6291456          # recovery partition: mmcblk0p4, 6144 KB
 KERNEL_ADDR=0x10008000
@@ -34,12 +41,12 @@ PAGESIZE=2048
 mkdir -p "$OUT" "$OUT/work"
 W=$OUT/work
 
-for f in "$STOCK" "$RAMDISK" "$MKIMAGE" "$MKBOOTIMG"; do
+for f in "$SRC_IMG" "$RAMDISK" "$MKIMAGE" "$MKBOOTIMG"; do
     [ -e "$f" ] || { echo "ERROR: missing $f" >&2; exit 1; }
 done
 
-echo "--- 1. stock kernel from stock_recovery.img"
-python3 - "$STOCK" "$W/kernel.mtk" <<'PY'
+echo "--- 1. kernel from $(basename "$SRC_IMG")"
+python3 - "$SRC_IMG" "$W/kernel.mtk" <<'PY'
 import struct, sys
 src, dst = sys.argv[1], sys.argv[2]
 d = open(src, "rb").read()
@@ -51,8 +58,14 @@ open(dst, "wb").write(d[pagesize:pagesize + ksize])
 print("  stock kernel : %d bytes (addr 0x%08x)" % (ksize, kaddr))
 PY
 
-echo "--- 2. slim the TWRP ramdisk"
-"$REPO/twrp/slim-ramdisk.py" "$RAMDISK" "$W/ramdisk-slim.gz" | sed 's/^/  /'
+if [ "$SLIM" = "1" ]; then
+    echo "--- 2. slim the TWRP ramdisk"
+    "$REPO/twrp/slim-ramdisk.py" "$RAMDISK" "$W/ramdisk-slim.gz" | sed 's/^/  /'
+else
+    echo "--- 2. ramdisk untouched (no slimming)"
+    cp "$RAMDISK" "$W/ramdisk-slim.gz"
+    ls -l "$W/ramdisk-slim.gz" | awk '{print "  gzip: " $5 " bytes"}'
+fi
 
 echo "--- 3. MTK-wrap the ramdisk"
 "$MKIMAGE" "$W/ramdisk-slim.gz" RECOVERY > "$W/ramdisk-slim.mtk"
