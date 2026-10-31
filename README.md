@@ -49,6 +49,17 @@ A locally built kernel therefore lights the backlight and then trips the MTK
 watchdog about 30 s later. That was measured, not inferred: it happened with
 our kernel plus the stock ramdisk, so the fault was on the kernel side.
 
+Two more facts, established later from dumps of the running device:
+
+* the kernel the device actually runs is **3.4.67** (2014-09-11), not the
+  3.4.5 (2014-04-02) in the factory flashing package under `target_bin/`;
+  `boot.img` and the OTA recovery carry the same kernel (md5 `dbaabbd1...`),
+  and the factory 3.4.5 kernel is a different build (md5 `8c8cdbbd...`);
+* TWRP boots fine on *both*, which means the 3.4.5 kernel and the 2014-09
+  bootloader do speak the same protocol. The earlier failure was therefore
+  the panel driver alone, not an ATAG/DFO mismatch — that possibility can be
+  ruled out.
+
 The shipped image is therefore:
 
 | Part | Source |
@@ -101,7 +112,7 @@ Community device trees surveyed during this port are listed in section 7.
 | Item | Value | Source |
 |---|---|---|
 | SoC | MT8125, compiled as MT6589 | `ProjectConfig.mk`: `MTK_PLATFORM=MT6589` |
-| Kernel | Linux 3.4.5, ARMv7-A SMP 4-core | `kernel/Makefile` |
+| Kernel | **Linux 3.4.67** (`#1 SMP PREEMPT Thu Sep 11 18:07:40 CST 2014`), ARMv7-A SMP 4-core, XZ-compressed zImage | `uname -a` in the device's own recovery; **not** the 3.4.5 in `kernel/Makefile`, which is an older build |
 | Storage | eMMC, MBR + EBR, `CONFIG_MSDOS_PARTITION=y` | `partition_define.c` |
 | Panel | **Himax HX8896-A01** (BOE), 1280x800 native, no rotation | `/data/misc/ProjectConfig.mk` from the stock `system.img`, plus `fb0` on the device; the copy in this repo names `NT35521_N070ICN_GB1_V1` at 800x1280/270 and is wrong for this unit |
 | Touch | **S7300** (I2C, input subsystem) | `/data/misc/ProjectConfig.mk` from the stock image; this repo says `GT928`, which is why touch only works on the stock kernel |
