@@ -1,0 +1,13 @@
+# Diagnostic build: print the kernel log on the panel.
+# gzip because the factory kernel uses it and it is known to decompress.
+CONFIG_KERNEL_GZIP=y
+# CONFIG_KERNEL_LZMA is not set
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y
+# CONFIG_CMDLINE_FROM_BOOTLOADER is not set
+CONFIG_CMDLINE_EXTEND=y
+# Only append the console selector: the stock CONFIG_CMDLINE also carries
+# vmalloc=530M, which would fight the 496M the bootloader passes.
+CONFIG_CMDLINE="console=tty0"
