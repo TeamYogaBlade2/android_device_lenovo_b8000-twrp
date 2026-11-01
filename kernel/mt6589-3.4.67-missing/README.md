@@ -60,3 +60,34 @@ SRC_ZIMAGE=<tree>/.../arch/arm/boot/zImage SLIM=0 \
 ```
 
 5,943,296 bytes, i.e. TWRP's *untrimmed* ramdisk, 348 KB of slack.
+
+---
+
+## Result: a kernel that boots, and one remaining defect
+
+After these files are added the tree builds and the resulting kernel **boots on
+the device**: the panel lights up, TWRP draws at 1280x800, USB/adb work. That
+is the milestone this work was for.
+
+Touch does not work. One real bug was found and fixed on the way
+(`s7300_driver.c`, `tpd_probe()` powers the panel from VGP4 instead of VGP5 —
+see `AGENTS.md` §11.2), which changed the controller's ATTN line from
+permanently asserted to idle, but the data registers still read zero, so the
+driver's RMI4 initialisation is incomplete for the S7300. `AGENTS.md` §11
+records what was ruled out, including the fact that the shipping kernel cannot
+be decompressed and therefore cannot be used as a reference.
+
+For a device with working touch, use the image built on the **stock** 3.4.67
+kernel (`twrp-otakernel-b8000f-full.img`).
+
+## The kept change
+
+```
+mediatek/custom/common/kernel/touchpanel/S7300/s7300_driver.c
+-       hwPowerOn(MT65XX_POWER_LDO_VGP4, VOL_2800, "TP");
++       hwPowerOn(MT65XX_POWER_LDO_VGP5, VOL_2800, "TP");
+```
+
+Everything else that was tried during the investigation (10 ms polling instead
+of the EINT, removing the device reset, PDT/page-scan debug prints) was
+reverted; those are documented in `AGENTS.md` §11 rather than left in the tree.
