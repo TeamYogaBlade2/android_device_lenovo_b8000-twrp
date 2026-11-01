@@ -63,31 +63,27 @@ SRC_ZIMAGE=<tree>/.../arch/arm/boot/zImage SLIM=0 \
 
 ---
 
-## Result: a kernel that boots, and one remaining defect
+## Result: a kernel that boots, displays and has working touch
 
-After these files are added the tree builds and the resulting kernel **boots on
-the device**: the panel lights up, TWRP draws at 1280x800, USB/adb work. That
-is the milestone this work was for.
+After these files are added the tree builds and the resulting kernel is fully
+usable on the device: the panel lights up at 1280x800, USB/adb work, and touch
+tracks the finger accurately.
 
-Touch does not work. One real bug was found and fixed on the way
-(`s7300_driver.c`, `tpd_probe()` powers the panel from VGP4 instead of VGP5 —
-see `AGENTS.md` §11.2), which changed the controller's ATTN line from
-permanently asserted to idle, but the data registers still read zero, so the
-driver's RMI4 initialisation is incomplete for the S7300. `AGENTS.md` §11
-records what was ruled out, including the fact that the shipping kernel cannot
-be decompressed and therefore cannot be used as a reference.
+Getting there took three separate fixes, all in the S7300 touch driver:
 
-For a device with working touch, use the image built on the **stock** 3.4.67
-kernel (`twrp-otakernel-b8000f-full.img`).
+| Fix | File |
+|---|---|
+| Poll the chip at 10 ms instead of waiting for the attention interrupt, which never reaches the CPU | `mediatek/custom/common/kernel/touchpanel/S7300/s7300_driver.c` |
+| Use the vendor's calibration matrix `{2382,0,0,0,2618,0,0,0}` instead of the inherited `{1279,...}` that halved both axes | `mediatek/custom/blade10/kernel/touchpanel/S7300/tpd_custom_s7300.h` |
+| Power stays on VGP4 2.8 V + VGP6 1.8 V, as the vendor does — a detour through VGP5 was wrong for this unit and has been reverted | same `.c` |
 
-## The kept change
+`AGENTS.md` section 11 has the full story, including how the calibration
+constants were read out of the shipping kernel by decompressing its zImage
+(`twrp/extract-stock-kernel.sh`) and disassembling `tpd_local_init`.
 
-```
-mediatek/custom/common/kernel/touchpanel/S7300/s7300_driver.c
--       hwPowerOn(MT65XX_POWER_LDO_VGP4, VOL_2800, "TP");
-+       hwPowerOn(MT65XX_POWER_LDO_VGP5, VOL_2800, "TP");
-```
+Built zImage: 3.4 MB, XZ-compressed like the vendor kernel, and the MTK size
+guard passes with 2 MB to spare. With TWRP's untrimmed ramdisk the image is
+5,943,296 bytes.
 
-Everything else that was tried during the investigation (10 ms polling instead
-of the EINT, removing the device reset, PDT/page-scan debug prints) was
-reverted; those are documented in `AGENTS.md` §11 rather than left in the tree.
+A kernel built on the **vendor** 3.4.67 kernel remains available as
+`twrp-otakernel-b8000f-full.img` and is the conservative choice.

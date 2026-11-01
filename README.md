@@ -79,6 +79,22 @@ Section 3 documents the kernel work done before the panel problem was found.
 It is retained because it is accurate and because `build-twrp.sh` is still
 useful, but **it is not part of the TWRP build any more**.
 
+### Update: a kernel compiled from source does work now
+
+The "no kernel is compiled" statement describes the image this repository
+ships, and it is still the conservative default. It is no longer the only
+option: `android_kernel_lenovo_b8000-new`, a 3.4.67 port that matches the
+kernel version the device actually runs, builds once two missing DFO files are
+supplied (see `twrp/kernel/mt6589-3.4.67-missing/`), and the resulting kernel
+boots with display, adb **and working touch**.
+
+The panel works there because that tree really does contain
+`cm_hx8896a01_dsi_vdo` -- unlike every Lenovo drop -- and touch needed three
+separate fixes recorded in `AGENTS.md` section 11. `twrp/extract-stock-kernel.sh`
+documents the trick that made the last of them easy: the shipping kernel can be
+decompressed (XZ at zImage+15156) and disassembled, so its calibration constants
+could simply be read out instead of guessed.
+
 ---
 
 ## 1. Repository layout
