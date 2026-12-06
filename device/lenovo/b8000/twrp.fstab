@@ -47,7 +47,19 @@
 /cache      ext4   /dev/block/mmcblk0p6
 /data       ext4   /dev/block/mmcblk0p7
 
-/sdcard     vfat   /dev/block/mmcblk0p8     flags=storage;display="SD card";storage
-/external_sd vfat  /dev/block/mmcblk1p1    flags=storage;display="External SD";storage;removable
+# /sdcard is not a partition of its own: usrdata (mmcblk0p7) is mounted once at
+# /data and bind-mounted at /sdcard by Setup_Data_Media() (see
+# TW_DATA_SDCARD_BIND in BoardConfig.mk), so there is no entry for it here.
+# The old stock-4.4 entry pointed at mmcblk0p8, a partition this device does
+# not have -- that is why /sdcard never mounted.
 
-/usb_otg    vfat   auto                     flags=storage;display="USB OTG";storage;removable
+# External SD: the card may be partitioned (mmcblk1p1) or a raw "superfloppy"
+# with the filesystem starting at sector 0 (mmcblk1), which is what cards
+# formatted by cameras/phones usually look like.  TWRP 4.4 supports a second
+# block-device column: it is used when the first device node does not exist.
+/external_sd vfat  /dev/block/mmcblk1p1  /dev/block/mmcblk1  flags=storage;display="External SD";storage;removable
+
+# USB OTG: the kernel has CONFIG_USB_STORAGE + CONFIG_BLK_DEV_SD built in, so a
+# stick shows up as /dev/block/sda (+ sda1 if it has a partition table).  Same
+# two-device trick as above: superfloppy sticks have no sda1.
+/usb_otg    vfat   /dev/block/sda1  /dev/block/sda  flags=storage;display="USB OTG";storage;removable

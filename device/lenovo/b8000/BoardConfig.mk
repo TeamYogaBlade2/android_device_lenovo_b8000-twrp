@@ -76,8 +76,18 @@ TW_BRIGHTNESS_PATH := /sys/class/leds/lcd-backlight/brightness
 TW_MAX_BRIGHTNESS := 255
 
 # --- Storage -------------------------------------------------------------
-# /data lives on usrdata (mmcblk0p7) and internal storage is /data/media.
-RECOVERY_SDCARD_ON_DATA := true
+# /sdcard is the usrdata partition itself (mmcblk0p7), not the /data/media
+# directory -- this device has no separate internal FAT partition, and the
+# stock 4.4 fstab's mmcblk0p8 does not exist here.
+#
+# TW_DATA_SDCARD_BIND (patched into bootable/recovery, see Setup_Data_Media)
+# makes TWRP mount mmcblk0p7 exactly once, at /data, and then bind-mount it at
+# /sdcard.  That gives a single "Internal Storage" entry in Select Storage.
+#
+# RECOVERY_SDCARD_ON_DATA must NOT be set: bootable/recovery/Android.mk tests
+# `ifneq ($(RECOVERY_SDCARD_ON_DATA),)`, i.e. any non-empty value -- even
+# `false` -- defines it and forces the old /data/media + /emmc layout.
+TW_DATA_SDCARD_BIND := true
 TW_INTERNAL_STORAGE_PATH := /data/media
 TW_INTERNAL_STORAGE_MOUNT_POINT := data
 TW_EXTERNAL_STORAGE_PATH := /sdcard

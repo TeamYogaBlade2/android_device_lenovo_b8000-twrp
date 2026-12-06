@@ -33,6 +33,12 @@ KERNEL=${1:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
 RAMDISK=${2:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
 OUT=${3:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
 
+# MTK 的 mkimage 头里有个名字，lk 靠它区分 boot 和 recovery：
+#   boot 分区    -> ramdisk 头必须是 "ROOTFS"
+#   recovery 分区 -> ramdisk 头必须是 "RECOVERY"
+# 默认 RECOVERY（recovery 镜像），打 boot 镜像时用 RAMDISK_NAME=ROOTFS。
+RAMDISK_NAME=${RAMDISK_NAME:-RECOVERY}
+
 MKIMAGE=$REPO_ROOT/mediatek/build/tools/mkimage
 MKBOOTIMG=${MKBOOTIMG:-$HOME/source/twrp-4.4/out/host/linux-x86/bin/mkbootimg}
 
@@ -47,7 +53,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "--- wrapping kernel and ramdisk"
 "$MKIMAGE" "$KERNEL"  KERNEL   > "$TMP/kernel.mtk"
-"$MKIMAGE" "$RAMDISK" RECOVERY > "$TMP/ramdisk.mtk"
+"$MKIMAGE" "$RAMDISK" "$RAMDISK_NAME" > "$TMP/ramdisk.mtk"
 
 echo "--- mkbootimg"
 # base 0x10000000 + kernel_offset 0x8000 = 0x10008000, exactly as stock.
@@ -62,7 +68,7 @@ echo "--- mkbootimg"
     --output "$OUT"
 
 echo "--- verifying"
-python3 - "$OUT" <<'PY'
+python3 - "$OUT" "$RAMDISK_NAME" <<'PY'
 import struct, sys
 
 path = sys.argv[1]
@@ -87,7 +93,7 @@ def check(off, size, label, expect_name):
     return ok
 
 ok = check(koff, ks, "kernel", "KERNEL")
-ok = check(roff, rs, "ramdisk", "RECOVERY") and ok
+ok = check(roff, rs, "ramdisk", sys.argv[2]) and ok
 
 # The payload after the header must be intact.
 kgz = d[koff + 512:koff + 514]

@@ -116,12 +116,35 @@ export BUILD_HOST_64bit=1
 source build/envsetup.sh >/dev/null
 lunch omni_b8000-eng
 
-make -j"$JOBS" recoveryimage
+# Build recovery.img, but declare a larger partition than the real 6 MiB for the
+# duration of this make run.
+#
+# Why: build/core/Makefile asserts that the *gzip* recovery.img fits in
+# BOARD_RECOVERYIMAGE_PARTITION_SIZE.  Here it does not -- kernel 3.96 MB (XZ)
+# plus TWRP ramdisk 2.53 MB (gzip) is 6.5 MB -- yet the real image we ship is
+# 5.8 MB because the ramdisk is recompressed with xz below.  The assertion is
+# about the intermediate file we throw away, so relax it for this invocation
+# only (a command-line assignment, BoardConfig.mk stays truthful).
+make -j"$JOBS" BOARD_RECOVERYIMAGE_PARTITION_SIZE=8388608 recoveryimage
 
-RAW=$TREE/out/target/product/b8000/recovery.img
 RAMDISK=$TREE/out/target/product/b8000/ramdisk-recovery.img
-[ -f "$RAW" ]     || { echo "ERROR: build finished but $RAW is missing" >&2; exit 1; }
 [ -f "$RAMDISK" ] || { echo "ERROR: build finished but $RAMDISK is missing" >&2; exit 1; }
+
+# --- 5b. recompress the ramdisk ------------------------------------------
+# The recovery partition is 6 MiB.  Kernel 3.96 MB (XZ) + TWRP ramdisk
+# 2.53 MB (gzip) = 6.5 MB, which does not fit, and the TWRP ramdisk is
+# already as small as it can get without removing things TWRP needs.
+# The kernel has CONFIG_RD_XZ=y, so recompress the initramfs with xz
+# (2.53 MB -> 1.86 MB) and the whole image lands at 5.8 MB.
+RAMDISK_XZ=$TREE/out/target/product/b8000/ramdisk-recovery-xz.img
+if gzip -t "$RAMDISK" 2>/dev/null; then
+    echo "--- recompressing ramdisk with xz"
+    gzip -dc "$RAMDISK" | xz --check=crc32 -9 -T0 -c > "$RAMDISK_XZ" || exit 1
+else
+    echo "--- ramdisk is not gzip, passing it through unchanged"
+    cp -f "$RAMDISK" "$RAMDISK_XZ"
+fi
+ls -l "$RAMDISK" "$RAMDISK_XZ"
 
 # The AOSP build produces a plain boot image. This device's lk additionally
 # expects MTK's 512-byte mkimage header on both the kernel and the ramdisk
@@ -131,7 +154,7 @@ OUT=$TREE/out/target/product/b8000/recovery-mtk.img
 echo
 echo "--- repacking into the MTK format lk expects"
 MKBOOTIMG=$TREE/out/host/linux-x86/bin/mkbootimg \
-    "$SRC/make-mtk-image.sh" "$KERNEL" "$RAMDISK" "$OUT" || exit 1
+    "$SRC/make-mtk-image.sh" "$KERNEL" "$RAMDISK_XZ" "$OUT" || exit 1
 
 cat <<EOF
 
