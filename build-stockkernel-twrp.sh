@@ -26,13 +26,13 @@ OUT=$REPO/twrp/out
 SRC_IMG=${SRC_IMG:-$STOCK}
 # SLIM=1 trims the ramdisk (needed only with the 4.2 MB factory kernel),
 # SLIM=0 ships TWRP's ramdisk untouched.
-SLIM=${SLIM:-1}
+SLIM=${SLIM:-0}
 RAMDISK=$TWRP/out/target/product/b8000/ramdisk-recovery.img
 MKIMAGE=$REPO/mediatek/build/tools/mkimage
 MKBOOTIMG=$TWRP/out/host/linux-x86/bin/mkbootimg
 IMG=${IMG:-$OUT/twrp-stockkernel-b8000f.img}
 
-PART_LIMIT=6291456          # recovery partition: mmcblk0p4, 6144 KB
+PART_LIMIT=6291456          # recovery: raw 0x2780000 (mmcblk0), 6 MiB
 KERNEL_ADDR=0x10008000
 RAMDISK_ADDR=0x11000000
 TAGS_ADDR=0x10000100
@@ -74,8 +74,12 @@ else
     ls -l "$W/ramdisk-slim.gz" | awk '{print "  gzip: " $5 " bytes"}'
 fi
 
-echo "--- 3. MTK-wrap the ramdisk"
-"$MKIMAGE" "$W/ramdisk-slim.gz" RECOVERY > "$W/ramdisk-slim.mtk"
+echo "--- 3. compress to XZ (CRC32, sizes in header) and MTK-wrap"
+# 内核的 XZ 解码器只支持 CRC32；用 xz 默认的 CRC64 会解压失败 → 卡 logo 重启。
+# 多线程模式（-T0）会把块大小写进头里，和原厂/TWRP 的 ramdisk 一致。
+gzip -dc "$W/ramdisk-slim.gz" | xz -9 -C crc32 -T0 -c > "$W/ramdisk.xz"
+ls -l "$W/ramdisk.xz" | awk '{print "  xz: " $5 " bytes"}'
+"$MKIMAGE" "$W/ramdisk.xz" RECOVERY > "$W/ramdisk-slim.mtk"
 
 echo "--- 4. assemble"
 "$MKBOOTIMG" --kernel "$W/kernel.mtk" --ramdisk "$W/ramdisk-slim.mtk" \
@@ -112,20 +116,20 @@ print("  ramdisk  : %d bytes  MTK hdr 0x%08x %r" % (rsize, rm, rn.decode()))
 print("  ramdisk payload magic: %s" % d[roff + 512:roff + 514].hex())
 if km != 0x58881688 or kn != b"KERNEL" or rm != 0x58881688 or rn != b"RECOVERY":
     print("  ERROR: MTK headers are wrong"); ok = False
-if d[roff + 512:roff + 514] != b"\x1f\x8b":
-    print("  ERROR: ramdisk payload is not gzip"); ok = False
+if d[roff + 512:roff + 518] != b"\xfd7zXZ\x00":
+    print("  ERROR: ramdisk payload is not XZ"); ok = False
 sys.exit(0 if ok else 1)
 PY
 
 echo
 echo "--- 6. validate: no dangling symlinks in the ramdisk"
 python3 - "$IMG" <<'PY'
-import struct, sys, zlib, collections
+import struct, sys, lzma, collections
 img = sys.argv[1]
 d = open(img, "rb").read()
 _, ksize, _, rsize, _, _, _, _, ps = struct.unpack_from("<8sIIIIIIII", d, 0)
 roff = ps + ((ksize + ps - 1) // ps) * ps
-cpio = zlib.decompress(d[roff + 512:roff + rsize], 16 + zlib.MAX_WBITS)
+cpio = lzma.decompress(d[roff + 512:roff + rsize])
 
 def entries(blob):
     off = 0

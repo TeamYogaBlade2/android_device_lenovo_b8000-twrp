@@ -564,6 +564,17 @@ version of this script removed them; the dependency audit caught it.
   `set/getsebool` pairs at toolbox, **not** at busybox. Removing it leaves
   12 dangling symlinks and takes `ls` out of the TWRP shell.
 
+**2026-12-08 修正（两个真实故障）：**
+
+* 用**原厂 4.4.2 内核** + `SLIM=1` 的 ramdisk 会**卡在 logo 后立刻重启**：
+  原厂内核开着 SELinux，而 slim 删掉了 `/sepolicy`，TWRP 的 `init` 里
+  `SELinux: Failed to load policy; rebooting into recovery mode` 会直接重启。
+  README 里“stock kernel 是 CONFIG_SECURITY=n”只对我们源码编的内核成立，
+  不适用于原厂内核。**默认已改成 `SLIM=0`**（保留 sepolicy）。
+* ramdisk 的 XZ 必须是 **CRC32**：`xz` 默认用 CRC64，内核的 XZ 解码器不支持，
+  解压失败同样表现为卡 logo 重启。脚本现在固定用
+  `xz -9 -C crc32 -T0`（多线程会把块大小写进头里，和原厂 ramdisk 一致）。
+
 Because of those two, `build-stockkernel-twrp.sh` now ends with a
 dangling-symlink audit of the cpio it just packed, and fails the build if any
 remain.
