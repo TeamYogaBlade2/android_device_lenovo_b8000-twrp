@@ -88,9 +88,10 @@ still a useful reference; it is archived at
 The "no kernel is compiled" statement describes the image this repository
 ships, and it is still the conservative default. It is no longer the only
 option: `android_kernel_lenovo_b8000-new`, a 3.4.67 port that matches the
-kernel version the device actually runs, builds once two missing DFO files are
-supplied (see `kernel/mt6589-3.4.67-missing/`), and the resulting kernel
-boots with display, adb **and working touch**.
+kernel version the device actually runs. The public tree now carries the two
+DFO stubs (commit `d27d47768ac`), so it builds as-is;
+`kernel/mt6589-3.4.67-missing/` keeps a reference copy, and the resulting
+kernel boots with display, adb **and working touch**.
 
 The panel works there because that tree really does contain
 `cm_hx8896a01_dsi_vdo` -- unlike every Lenovo drop -- and touch needed three

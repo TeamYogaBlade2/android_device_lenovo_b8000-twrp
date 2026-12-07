@@ -2,7 +2,8 @@
 # Build TWRP's recovery.img for the Lenovo Yoga Tablet 10 (B8000F).
 #
 # Prerequisites:
-#   1. ./build-twrp.sh b8000f        (kernel with TWRP config + size trims)
+#   1. a 3.4.67 zImage: SRC_ZIMAGE=/path/to/zImage (built with `makeMtk`
+#      from $KERNEL; see b8000-work/docs/FLASH-RULES.md §7.1)
 #   2. a synced TWRP 4.4 tree (default: $TWRP_TREE, or a `twrp-4.4`
 #      sibling of this repo)
 #      (see README.md section 6.4)
@@ -20,7 +21,7 @@ REPO_ROOT=$(cd "$(dirname "$0")" && pwd)
 SRC=$REPO_ROOT
 
 TREE=${TWRP_TREE:-$(cd "$REPO_ROOT/.." && pwd)/twrp-4.4}
-KERNEL=${SRC_ZIMAGE:-${KERNEL_TREE:+$KERNEL_TREE/arch/arm/boot/zImage}}
+KERNEL=${SRC_ZIMAGE:-${KERNEL_TREE:+$KERNEL_TREE/out/target/product/blade10/obj/KERNEL_OBJ/arch/arm/boot/zImage}}
 JOBS=$(nproc)
 
 while [ $# -gt 0 ]; do
@@ -41,7 +42,7 @@ done
 }
 [ -f "$KERNEL" ] || {
     echo "ERROR: kernel image not found: $KERNEL" >&2
-    echo "       run ./build-twrp.sh b8000f first" >&2
+    echo "       set SRC_ZIMAGE=/path/to/zImage (see b8000-work/docs/FLASH-RULES.md §7.1)" >&2
     exit 1
 }
 

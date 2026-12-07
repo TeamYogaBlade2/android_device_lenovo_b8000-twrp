@@ -39,7 +39,7 @@ OUT=${3:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
 RAMDISK_NAME=${RAMDISK_NAME:-RECOVERY}
 
 MKIMAGE=${MTK_MKIMAGE:-$REPO_ROOT/tools/mkimage}
-MKBOOTIMG=${MKBOOTIMG:-${TWRP_TREE:-$(cd "$REPO_ROOT/.." && pwd)/twrp-4.4}/out/host/linux-x86/bin/mkbootimg}
+MKBOOTIMG=${MKBOOTIMG:-$REPO_ROOT/tools/mkbootimg}
 
 [ -x "$MKIMAGE" ]  || { echo "ERROR: mkimage not found at $MKIMAGE" >&2; exit 1; }
 [ -x "$MKBOOTIMG" ] || { echo "ERROR: mkbootimg not found at $MKBOOTIMG" >&2

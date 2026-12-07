@@ -8,8 +8,13 @@ the unit exactly (`cm_hx8896a01_dsi_vdo` + `_boe`, `S7300` touch, 1280x800,
 rotation 0), and `mediatek/custom/blade10/kernel/touchpanel/S7300/` holds the
 project header that the 3.4.5 tree lacks.
 
-It does not build out of the box. Three files are missing, all from the DFO
-(Device Feature Option) subsystem:
+**Status: the public tree now has these files** (commit `d27d47768ac`,
+"mt6589: supply the missing DFO pieces so blade10 builds"), so a fresh clone
+builds as-is. The copies here are a reference for what was missing and why;
+you do not need to install them again.
+
+Originally it did not build out of the box. Three files were missing, all from
+the DFO (Device Feature Option) subsystem:
 
 | File | Goes to |
 |---|---|
