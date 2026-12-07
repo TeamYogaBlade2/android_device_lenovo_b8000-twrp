@@ -17,7 +17,7 @@
 set -e
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-TWRP=${TWRP_TREE:-/home/aa/source/twrp-4.4}
+TWRP=${TWRP_TREE:-$(cd "$REPO/.." && pwd)/twrp-4.4}
 OUT=$REPO/twrp/out
 # Which image to take the kernel from. stock_recovery.img is the factory
 # package; rec.img is the recovery actually dumped from the device after

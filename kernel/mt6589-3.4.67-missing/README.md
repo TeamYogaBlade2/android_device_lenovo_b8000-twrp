@@ -30,7 +30,7 @@ and every caller keeps its compiled-in default.
 ## Build
 
 ```sh
-cd ~/source/android_kernel_lenovo_b8000-new
+cd $KERNEL
 export PATH=$PWD/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.6/bin:$PATH
 ./makeMtk -t -o=TARGET_BUILD_VARIANT=user blade10 n k
 ```

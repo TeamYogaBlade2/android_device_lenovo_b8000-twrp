@@ -1,5 +1,7 @@
 # TWRP port for Lenovo Yoga Tablet 10 (B8000F, WiFi)
 
+> 本文中的 `$KERNEL`/`$TWRP44`/`$SRC` 等变量含义见 [../../android-go/b8000-work/PATHS.md](../../android-go/b8000-work/PATHS.md)。
+
 Target device: **Lenovo Yoga Tablet 10, B8000F (Wi-Fi only)**, MTK MT8125
 (built as MT6589), Linux 3.4.5, eMMC.
 
@@ -120,9 +122,9 @@ lenovo_b6000-8000_kernel_source/
     └── README.md                        # this file
 ```
 
-The build tree lives outside this repo at `/home/aa/source/twrp-4.4`
+The build tree lives outside this repo at `$TWRP44`
 (synced from the TWRP minimal manifest, see section 6.4), with the manifest
-repository at `/home/aa/source/twrp-4.4-manifest`.
+repository at `$TWRP_MANIFEST`.
 
 Community device trees surveyed during this port are listed in section 7.
 
@@ -810,7 +812,7 @@ branch: twrp-4.4-deprecated
 
 The manifest as published needs three corrections for this environment; they
 live in a local copy of the manifest repo at
-`/home/aa/source/twrp-4.4-manifest` (three commits):
+`$TWRP_MANIFEST` (three commits):
 
 1. **AOSP remote -> TUNA mirror.** `android.googlesource.com` is not
    reachable from here; `https://mirrors.tuna.tsinghua.edu.cn/git/AOSP` is.
@@ -831,12 +833,12 @@ export PATH=$HOME/bin:$PATH
 
 git clone -b twrp-4.4-deprecated \
     https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
-    /home/aa/source/twrp-4.4-manifest
+    $TWRP_MANIFEST
 # ... apply the three corrections above to default.xml and commit ...
 
-cd /home/aa/source
+cd $SRC
 mkdir twrp-4.4 && cd twrp-4.4
-repo init -u /home/aa/source/twrp-4.4-manifest -b twrp-4.4-deprecated \
+repo init -u $TWRP_MANIFEST -b twrp-4.4-deprecated \
           --repo-url=https://mirrors.tuna.tsinghua.edu.cn/git/git-repo \
           --no-repo-verify --depth=1
 repo sync -j2 -c --no-tags --no-clone-bundle
@@ -900,7 +902,7 @@ knowing about.
 ### 7.1 Lenovo KitKat source drop (stock recovery reference)
 
 `TeamYogaBlade2/lenovo_b6000-b8000_open_source_code_raw`, branch `full`,
-cloned to `/home/aa/source/lenovo_b6000-b8000_open_source_code_raw` (4.1 GB,
+cloned to `$FACTORY_RAW` (4.1 GB,
 161192 files). This is Lenovo's **Android 4.4.2 (SDK 19)** drop, reorganised
 into an AOSP-shaped tree.
 

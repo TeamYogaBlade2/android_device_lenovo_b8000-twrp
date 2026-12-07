@@ -3,7 +3,8 @@
 #
 # Prerequisites:
 #   1. ./build-twrp.sh b8000f        (kernel with TWRP config + size trims)
-#   2. a synced TWRP 4.4 tree, by default /home/aa/source/twrp-4.4
+#   2. a synced TWRP 4.4 tree (default: $TWRP_TREE, or a `twrp-4.4`
+#      sibling of this repo)
 #      (see twrp/README.md section 6.4)
 #
 # This script is the single entry point: it installs the device tree, the
@@ -19,7 +20,7 @@ cd "$(dirname "$0")/.."
 REPO_ROOT=$(pwd)
 SRC=$REPO_ROOT/twrp
 
-TREE=/home/aa/source/twrp-4.4
+TREE=${TWRP_TREE:-$(cd "$REPO_ROOT/.." && pwd)/twrp-4.4}
 KERNEL=$REPO_ROOT/kernel/arch/arm/boot/zImage
 JOBS=$(nproc)
 
