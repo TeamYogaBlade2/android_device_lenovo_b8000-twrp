@@ -26,20 +26,21 @@
 # bytes before the first symbol. Verified by disassembling tpd_probe, whose
 # prologue loads __LINE__ (267) into r2 before calling printk.
 #
-# Usage: ./twrp/extract-stock-kernel.sh [image] [out]
-#        image defaults to stock_recovery.img or rec.img, out to twrp/out/stock67.Image
+# Usage: ./extract-stock-kernel.sh [image] [out]
+#        image defaults to stock_recovery.img or rec.img, out to out/stock67.Image
 
 set -e
-cd "$(dirname "$0")/.."
+REPO_ROOT=$(cd "$(dirname "$0")" && pwd)
 
-IMG=${1:-}
+IMG=${1:-${SRC_IMG:-}}
 if [ -z "$IMG" ]; then
-    for c in rec.img stock_recovery.img; do
+    # 仓库里不带固件镜像；默认在 $FACTORY 下找，或用 SRC_IMG 指过去
+    for c in "${FACTORY:-}/rec.img" "${FACTORY:-}/stock_recovery.img"; do
         [ -f "$c" ] && { IMG=$c; break; }
     done
 fi
-OUT=${2:-twrp/out/stock67.Image}
-[ -f "$IMG" ] || { echo "ERROR: no source image (tried rec.img, stock_recovery.img)" >&2; exit 1; }
+OUT=${2:-$REPO_ROOT/out/stock67.Image}
+[ -f "$IMG" ] || { echo "ERROR: no source image; set SRC_IMG=/path/to/recovery.img (or put rec.img under \$FACTORY)" >&2; exit 1; }
 
 python3 - "$IMG" "$OUT" <<'PY'
 import struct, sys, lzma, re

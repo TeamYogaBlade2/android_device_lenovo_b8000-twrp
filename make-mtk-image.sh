@@ -26,8 +26,7 @@
 
 set -e
 
-cd "$(dirname "$0")/.."
-REPO_ROOT=$(pwd)
+REPO_ROOT=$(cd "$(dirname "$0")" && pwd)
 
 KERNEL=${1:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
 RAMDISK=${2:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
@@ -39,8 +38,8 @@ OUT=${3:?usage: $0 <zImage> <ramdisk-recovery.img> <out.img>}
 # 默认 RECOVERY（recovery 镜像），打 boot 镜像时用 RAMDISK_NAME=ROOTFS。
 RAMDISK_NAME=${RAMDISK_NAME:-RECOVERY}
 
-MKIMAGE=$REPO_ROOT/mediatek/build/tools/mkimage
-MKBOOTIMG=${MKBOOTIMG:-$HOME/source/twrp-4.4/out/host/linux-x86/bin/mkbootimg}
+MKIMAGE=${MTK_MKIMAGE:-$REPO_ROOT/tools/mkimage}
+MKBOOTIMG=${MKBOOTIMG:-${TWRP_TREE:-$(cd "$REPO_ROOT/.." && pwd)/twrp-4.4}/out/host/linux-x86/bin/mkbootimg}
 
 [ -x "$MKIMAGE" ]  || { echo "ERROR: mkimage not found at $MKIMAGE" >&2; exit 1; }
 [ -x "$MKBOOTIMG" ] || { echo "ERROR: mkbootimg not found at $MKBOOTIMG" >&2

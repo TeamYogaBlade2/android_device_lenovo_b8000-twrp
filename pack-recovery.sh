@@ -20,7 +20,7 @@
 # Usage:
 #   ./pack-recovery.sh <recovery-mtk.img> [--flash]
 #
-#   <recovery-mtk.img>  produced by twrp/build-recovery.sh. Note that the
+#   <recovery-mtk.img>  produced by build-recovery.sh. Note that the
 #                       intermediate plain recovery.img is NOT flashable:
 #                       lk expects MTK 512-byte headers on both payloads.
 #   --flash             push it to the device and dd it into place
@@ -71,7 +71,7 @@ fi
 
 # --- verify the MTK payload headers --------------------------------------
 # The stock image carries a 512-byte mkimage header on BOTH payloads, and lk
-# is believed to strip it; see twrp/README.md section 6.3. A plain AOSP
+# is believed to strip it; see README.md section 6.3. A plain AOSP
 # image would then be corrupted, so warn rather than flash silently.
 MTK_INFO=$(python3 - "$IMG" <<'PYEOF'
 import struct
@@ -114,7 +114,7 @@ case "$MTK_INFO" in
         echo "WARNING: kernel and ramdisk do not both carry the MTK 512-byte" >&2
         echo "         header. The stock image does, and lk is believed to strip" >&2
         echo "         it, so this image may not boot." >&2
-        echo "         Repack with twrp/make-mtk-image.sh." >&2
+        echo "         Repack with make-mtk-image.sh." >&2
         ;;
 esac
 

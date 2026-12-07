@@ -1,0 +1,6 @@
+# 构建产物与固件镜像不入库
+out/
+backup/
+*.img
+*.Image
+host-stubs/*.pyc

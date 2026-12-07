@@ -5,23 +5,22 @@
 #   1. ./build-twrp.sh b8000f        (kernel with TWRP config + size trims)
 #   2. a synced TWRP 4.4 tree (default: $TWRP_TREE, or a `twrp-4.4`
 #      sibling of this repo)
-#      (see twrp/README.md section 6.4)
+#      (see README.md section 6.4)
 #
 # This script is the single entry point: it installs the device tree, the
 # prebuilt kernel, and the host-tool shims the 2013-era build system needs on
 # a modern Linux box, then runs `make recoveryimage`.
 #
 # Usage:
-#   ./twrp/build-recovery.sh [--tree DIR] [--kernel IMG] [--jobs N]
+#   ./build-recovery.sh [--tree DIR] [--kernel IMG] [--jobs N]
 
 set -e
 
-cd "$(dirname "$0")/.."
-REPO_ROOT=$(pwd)
-SRC=$REPO_ROOT/twrp
+REPO_ROOT=$(cd "$(dirname "$0")" && pwd)
+SRC=$REPO_ROOT
 
 TREE=${TWRP_TREE:-$(cd "$REPO_ROOT/.." && pwd)/twrp-4.4}
-KERNEL=$REPO_ROOT/kernel/arch/arm/boot/zImage
+KERNEL=${SRC_ZIMAGE:-${KERNEL_TREE:+$KERNEL_TREE/arch/arm/boot/zImage}}
 JOBS=$(nproc)
 
 while [ $# -gt 0 ]; do
@@ -37,7 +36,7 @@ done
 # --- sanity ---------------------------------------------------------------
 [ -d "$TREE/build/core" ] || {
     echo "ERROR: no Android build tree at $TREE" >&2
-    echo "       sync it first, see twrp/README.md section 6.4" >&2
+    echo "       sync it first, see README.md section 6.4" >&2
     exit 1
 }
 [ -f "$KERNEL" ] || {
@@ -83,7 +82,7 @@ if [ ! -f "$TREE/vendor/omni/sepolicy/sepolicy.mk" ]; then
     echo "--- creating vendor/omni/sepolicy/sepolicy.mk stub"
     mkdir -p "$TREE/vendor/omni/sepolicy"
     cat > "$TREE/vendor/omni/sepolicy/sepolicy.mk" <<'EOF'
-# Stub for build/core/config.mk's CUSTOM_BUILD hook; see twrp/README.md.
+# Stub for build/core/config.mk's CUSTOM_BUILD hook; see README.md.
 EOF
 fi
 
@@ -160,5 +159,5 @@ MKBOOTIMG=$TREE/out/host/linux-x86/bin/mkbootimg \
 cat <<EOF
 
 **** flashable image: $OUT ****
-**** flash with: ./twrp/pack-recovery.sh $OUT --flash ****
+**** flash with: ./pack-recovery.sh $OUT --flash ****
 EOF

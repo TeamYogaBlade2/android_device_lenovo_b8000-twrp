@@ -10,25 +10,27 @@
 # A kernel we compile therefore cannot light this panel, so TWRP has to run on
 # the stock kernel and the ramdisk has to be trimmed to fit instead.
 #
-# Usage:  ./twrp/build-stockkernel-twrp.sh [--flash]
+# Usage:  ./build-stockkernel-twrp.sh [--flash]
 #
-# Output: twrp/out/twrp-stockkernel-b8000f.img
+# Output: out/twrp-stockkernel-b8000f.img
 
 set -e
 
-REPO=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$(dirname "$0")" && pwd)
 TWRP=${TWRP_TREE:-$(cd "$REPO/.." && pwd)/twrp-4.4}
-OUT=$REPO/twrp/out
+OUT=$REPO/out
 # Which image to take the kernel from. stock_recovery.img is the factory
 # package; rec.img is the recovery actually dumped from the device after
 # several OTAs, whose kernel is 900 KB smaller (different compression) and
 # therefore leaves far more room for the ramdisk.
-SRC_IMG=${SRC_IMG:-$STOCK}
+SRC_IMG=${SRC_IMG:-${STOCK:-}}
+# 内核来源二选一：SRC_ZIMAGE（自编译 zImage）或 SRC_IMG（含内核的 recovery 镜像，
+# 例如原厂/设备 dump 的 recovery.img）。两者都没给就报错，不猜路径。
 # SLIM=1 trims the ramdisk (needed only with the 4.2 MB factory kernel),
 # SLIM=0 ships TWRP's ramdisk untouched.
 SLIM=${SLIM:-0}
 RAMDISK=$TWRP/out/target/product/b8000/ramdisk-recovery.img
-MKIMAGE=$REPO/mediatek/build/tools/mkimage
+MKIMAGE=${MTK_MKIMAGE:-$REPO/tools/mkimage}
 MKBOOTIMG=$TWRP/out/host/linux-x86/bin/mkbootimg
 IMG=${IMG:-$OUT/twrp-stockkernel-b8000f.img}
 
@@ -67,7 +69,7 @@ fi
 
 if [ "$SLIM" = "1" ]; then
     echo "--- 2. slim the TWRP ramdisk"
-    "$REPO/twrp/slim-ramdisk.py" "$RAMDISK" "$W/ramdisk-slim.gz" | sed 's/^/  /'
+    "$REPO/slim-ramdisk.py" "$RAMDISK" "$W/ramdisk-slim.gz" | sed 's/^/  /'
 else
     echo "--- 2. ramdisk untouched (no slimming)"
     cp "$RAMDISK" "$W/ramdisk-slim.gz"

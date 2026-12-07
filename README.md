@@ -75,7 +75,7 @@ The shipped image is therefore:
 | ramdisk | TWRP's, trimmed to fit (section 4.6) |
 | addresses | `0x10008000` / `0x11000000` / `0x10000100`, 2048-byte pages |
 
-Build it with `./twrp/build-stockkernel-twrp.sh`.
+Build it with `./build-stockkernel-twrp.sh`.
 
 Section 3 documents the kernel work done before the panel problem was found.
 It is retained because it is accurate and because `build-twrp.sh` is still
@@ -87,12 +87,12 @@ The "no kernel is compiled" statement describes the image this repository
 ships, and it is still the conservative default. It is no longer the only
 option: `android_kernel_lenovo_b8000-new`, a 3.4.67 port that matches the
 kernel version the device actually runs, builds once two missing DFO files are
-supplied (see `twrp/kernel/mt6589-3.4.67-missing/`), and the resulting kernel
+supplied (see `kernel/mt6589-3.4.67-missing/`), and the resulting kernel
 boots with display, adb **and working touch**.
 
 The panel works there because that tree really does contain
 `cm_hx8896a01_dsi_vdo` -- unlike every Lenovo drop -- and touch needed three
-separate fixes recorded in `AGENTS.md` section 11. `twrp/extract-stock-kernel.sh`
+separate fixes recorded in `AGENTS.md` section 11. `extract-stock-kernel.sh`
 documents the trick that made the last of them easy: the shipping kernel can be
 decompressed (XZ at zImage+15156) and disassembled, so its calibration constants
 could simply be read out instead of guessed.
@@ -104,7 +104,7 @@ could simply be read out instead of guessed.
 ```
 lenovo_b6000-8000_kernel_source/
 ├── build-twrp.sh                        # build the kernel with TWRP support
-└── twrp/
+└── 
     ├── kernel/
     │   └── twrp-kconfig-overlay         # the ONLY kernel-side change
     ├── device/lenovo/b8000/
@@ -242,7 +242,7 @@ settings would leak into subsequent stock builds.
 
 ### 3.2 The overlay
 
-`twrp/kernel/twrp-kconfig-overlay` contains three groups of entries.
+`kernel/twrp-kconfig-overlay` contains three groups of entries.
 
 **What TWRP needs** (seven symbols):
 
@@ -351,7 +351,7 @@ Note the filename: TWRP's `twrp.cpp` renames `/etc/twrp.fstab` to
 
 ### 4.2 Framebuffer symlink (no TWRP source patch)
 
-TWRP's `minuitwrp/graphics.c` hardcodes `open("/dev/graphics/fb0")`, but the
+TWRP's `minuigraphics.c` hardcodes `open("/dev/graphics/fb0")`, but the
 MTK `mtkfb` driver registers as `/dev/fb0`. Rather than patching TWRP, the
 symlink is created from the device's init rc:
 
@@ -371,7 +371,7 @@ TWRP's `android-4.4` branch has **no runtime rotation support at all**. It
 ships fixed asset sets under `gui/devices/<name>/` and selects one with
 `DEVICE_RESOLUTION`; `TW_THEME` and `TW_ROTATION` do not exist in this
 branch. A device that needs software rotation needs a patch to
-`minuitwrp/graphics.c`, which this port does not have.
+`minuigraphics.c`, which this port does not have.
 
 **Settled on the device, with TWRP running on the stock kernel:**
 
@@ -439,7 +439,7 @@ change the mapping. Confirmed on the device.
 
 One leftover to be aware of: the build does not clean
 `TARGET_RECOVERY_ROOT_OUT/res/` when `DEVICE_RESOLUTION` changes, so a stale
-`res/portrait.xml` survives a theme switch. `twrp/slim-ramdisk.py` drops it
+`res/portrait.xml` survives a theme switch. `slim-ramdisk.py` drops it
 explicitly.
 
 
@@ -472,7 +472,7 @@ decompresses itself to `0x80008000` regardless of where it was loaded.
 Conclusion: lk ignores the header addresses and uses its own compile-time
 constants, and Lenovo's build simply left mkbootimg at its defaults. The
 final image therefore reproduces the stock header verbatim via
-`twrp/make-mtk-image.sh`, which is zero-risk whatever lk actually does.
+`make-mtk-image.sh`, which is zero-risk whatever lk actually does.
 
 `UBOOT`'s `ubconfigs.h` is not authoritative for this device: the README in
 this repository notes that "uboot had been phase out from jb", so lk is the
@@ -532,7 +532,7 @@ Two layers of trimming are in play.
 leaves `exfat-fuse` in `LOCAL_ADDITIONAL_DEPENDENCIES` and the build fails
 with "No rule to make target 'exfat-fuse'".
 
-**`twrp/slim-ramdisk.py`**, run by `build-stockkernel-twrp.sh`, which edits
+**`slim-ramdisk.py`**, run by `build-stockkernel-twrp.sh`, which edits
 the newc cpio stream in place. Editing in place matters: unpacking to a
 directory and repacking loses inode numbers, uid/gid and mtimes unless done
 as root, and this host has no root. The script only touches the entries it
@@ -606,12 +606,12 @@ covered.
 
 ## 6. Flashing
 
-`twrp/pack-recovery.sh` handles this. Dry run by default, so nothing touches
+`pack-recovery.sh` handles this. Dry run by default, so nothing touches
 the device unless `--flash` is passed:
 
 ```sh
-./twrp/build-recovery.sh              # builds TWRP + device tree, needs a zImage
-./twrp/build-stockkernel-twrp.sh      # <- the flashable image
+./build-recovery.sh              # builds TWRP + device tree, needs a zImage
+./build-stockkernel-twrp.sh      # <- the flashable image
 ```
 
 `build-recovery.sh` still needs *some* zImage to exist because
@@ -620,7 +620,7 @@ the device unless `--flash` is passed:
 (section 0). Build one once with `./build-twrp.sh b8000f` if the tree has
 none, or point `TARGET_PREBUILT_KERNEL` anywhere.
 
-Flash `twrp/out/twrp-stockkernel-b8000f.img`.
+Flash `out/twrp-stockkernel-b8000f.img`.
 
 What it does:
 
@@ -692,7 +692,7 @@ adb pull /sdcard/stock-recovery-backup.img
 **Flash TWRP:**
 
 ```sh
-adb push twrp/out/twrp-stockkernel-b8000f.img /sdcard/twrp.img
+adb push out/twrp-stockkernel-b8000f.img /sdcard/twrp.img
 adb shell /data/local/tmp/iovyroot "dd if=/sdcard/twrp.img \
     of=/dev/block/mmcblk0 bs=512 seek=80896 conv=notrunc"
 ```
@@ -705,7 +705,7 @@ adb shell /data/local/tmp/iovyroot "dd if=/sdcard/twrp.img \
 ```sh
 adb shell /data/local/tmp/iovyroot "dd if=/dev/block/mmcblk0 bs=512 \
     skip=80896 count=12199 | md5sum"
-md5sum twrp/out/twrp-stockkernel-b8000f.img
+md5sum out/twrp-stockkernel-b8000f.img
 ```
 
 **Always double-check the offset before writing.** Writing at the wrong
@@ -786,7 +786,7 @@ in this tree is unmodified 3.4 and would report `"junk in compressed
 archive"` on a leading MTK header. So lk is the component that strips it, and
 it must therefore be present.
 
-`twrp/make-mtk-image.sh` produces the final image:
+`make-mtk-image.sh` produces the final image:
 
 1. `mediatek/build/tools/mkimage <zImage> KERNEL`
 2. `mediatek/build/tools/mkimage <ramdisk-recovery.img> RECOVERY`
@@ -817,7 +817,7 @@ of them are incomplete (see section 7.1). Use TWRP's own minimal manifest
 instead, which is curated for exactly this purpose:
 
 ```
-https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni
+https://github.com/minimal-manifest-platform_manifest_twrp_omni
 branch: twrp-4.4-deprecated
 ```
 
@@ -843,7 +843,7 @@ chmod +x ~/bin/repo
 export PATH=$HOME/bin:$PATH
 
 git clone -b twrp-4.4-deprecated \
-    https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
+    https://github.com/minimal-manifest-platform_manifest_twrp_omni.git \
     $TWRP_MANIFEST
 # ... apply the three corrections above to default.xml and commit ...
 
@@ -861,12 +861,12 @@ stalls on `external/clang` and friends. Synced size: ~4.1 GB.
 
 ### 6.5 Building
 
-Everything environment-specific is handled by `twrp/build-recovery.sh`,
-and the flashable image is assembled by `twrp/build-stockkernel-twrp.sh`:
+Everything environment-specific is handled by `build-recovery.sh`,
+and the flashable image is assembled by `build-stockkernel-twrp.sh`:
 
 ```sh
-./twrp/build-recovery.sh            # TWRP source tree -> recovery/root + ramdisk-recovery.img
-./twrp/build-stockkernel-twrp.sh    # slim the ramdisk, graft the stock kernel, verify
+./build-recovery.sh            # TWRP source tree -> recovery/root + ramdisk-recovery.img
+./build-stockkernel-twrp.sh    # slim the ramdisk, graft the stock kernel, verify
 ```
 
 `build-recovery.sh` also produces `recovery-mtk.img` (our kernel + full
@@ -877,7 +877,7 @@ Five workarounds, all idempotent:
 
 | Problem | Fix |
 |---|---|
-| `config.mk` demands a JDK `tools.jar`, `main.mk` parses `java -version`, and `Makefile` runs `java -jar dumpkey.jar` to build `res/keys` | `twrp/host-stubs/` provides `java`, `javac`, `jar` and `dumpkey.py`; `dumpkey` is reimplemented in Python (the format is ~40 lines of integer arithmetic) |
+| `config.mk` demands a JDK `tools.jar`, `main.mk` parses `java -version`, and `Makefile` runs `java -jar dumpkey.jar` to build `res/keys` | `host-stubs/` provides `java`, `javac`, `jar` and `dumpkey.py`; `dumpkey` is reimplemented in Python (the format is ~40 lines of integer arithmetic) |
 | `vendor/omni/sepolicy/sepolicy.mk` is hard-included whenever `CUSTOM_BUILD` is set, which `envsetup.sh` sets for any `omni_*` product | create a one-line stub |
 | host tools are built `-m32` and this box has no 32-bit libc | `BUILD_HOST_64bit=1` |
 | GCC 10+ defaults to `-fno-common`; old headers carry tentative definitions (`checkpolicy.h`'s `te_assertions`) | add `-fcommon` to `HOST_linux-x86.mk` |
@@ -963,7 +963,7 @@ is another alias for the same chip.
 
 | Artefact | Size | Notes |
 |---|---|---|
-| `twrp/out/twrp-stockkernel-b8000f.img` | 6 246 400 B | flash this; 45 056 B slack |
+| `out/twrp-stockkernel-b8000f.img` | 6 246 400 B | flash this; 45 056 B slack |
 | kernel | 4 226 504 B | unmodified, lifted from `stock_recovery.img` |
 | ramdisk (gzip) | 2 015 055 B | after `slim-ramdisk.py` |
 | header addresses | `0x10008000` / `0x11000000` / `0x10000100` | matches the stock image |
@@ -1010,7 +1010,7 @@ Open items:
    `/sys/class/leds/lcd-backlight/brightness` with `TW_MAX_BRIGHTNESS 255`
    and the panel comes up lit, but the slider has not been exercised.
 
-B6000: `twrp/device/lenovo/b6000/` still needs to be written out. The
+B6000: `device/lenovo/b6000/` still needs to be written out. The
 relevant `ProjectConfig.mk` settings (`CUSTOM_KERNEL_LCM`,
 `CUSTOM_KERNEL_TOUCHPANEL`, `LCM_WIDTH/HEIGHT`,
 `MTK_LCM_PHYSICAL_ROTATION`, `MTK_EMMC_SUPPORT`, `MTK_PLATFORM`) are
