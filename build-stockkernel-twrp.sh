@@ -29,9 +29,12 @@ SRC_IMG=${SRC_IMG:-${STOCK:-}}
 # SLIM=1 trims the ramdisk (needed only with the 4.2 MB factory kernel),
 # SLIM=0 ships TWRP's ramdisk untouched.
 SLIM=${SLIM:-0}
-RAMDISK=$TWRP/out/target/product/b8000/ramdisk-recovery.img
+# 预编译 ramdisk：优先 SRC_RAMDISK（例如 backups/ 里的副本），
+# 否则用 TWRP 树的构建产物（out/target/product/b8000/ramdisk-recovery.img）。
+RAMDISK=${SRC_RAMDISK:-$TWRP/out/target/product/b8000/ramdisk-recovery.img}
 MKIMAGE=${MTK_MKIMAGE:-$REPO/tools/mkimage}
-MKBOOTIMG=$TWRP/out/host/linux-x86/bin/mkbootimg
+# mkbootimg 随仓库带了一份（tools/），不依赖 TWRP 树。
+MKBOOTIMG=${MKBOOTIMG:-$REPO/tools/mkbootimg}
 IMG=${IMG:-$OUT/twrp-stockkernel-b8000f.img}
 
 PART_LIMIT=6291456          # recovery: raw 0x2780000 (mmcblk0), 6 MiB

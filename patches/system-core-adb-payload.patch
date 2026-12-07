@@ -1,0 +1,13 @@
+diff --git a/adb/adb.h b/adb/adb.h
+index 622ca709..ce1a7069 100644
+--- a/adb/adb.h
++++ b/adb/adb.h
+@@ -21,7 +21,7 @@
+ 
+ #include "transport.h"  /* readx(), writex() */
+ 
+-#define MAX_PAYLOAD 4096
++#define MAX_PAYLOAD (1024*1024)
+ 
+ #define A_SYNC 0x434e5953
+ #define A_CNXN 0x4e584e43

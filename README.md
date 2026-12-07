@@ -1,6 +1,6 @@
 # TWRP port for Lenovo Yoga Tablet 10 (B8000F, WiFi)
 
-> 本文中的 `$KERNEL`/`$TWRP44`/`$SRC` 等变量含义见 [../../android-go/b8000-work/PATHS.md](../../android-go/b8000-work/PATHS.md)。
+> 本文中的 `$KERNEL`/`$TWRP44`/`$SRC` 等变量含义见 [../android-go/b8000-work/docs/PATHS.md](../android-go/b8000-work/docs/PATHS.md)。
 
 Target device: **Lenovo Yoga Tablet 10, B8000F (Wi-Fi only)**, MTK MT8125
 (built as MT6589), Linux 3.4.5, eMMC.
@@ -78,8 +78,10 @@ The shipped image is therefore:
 Build it with `./build-stockkernel-twrp.sh`.
 
 Section 3 documents the kernel work done before the panel problem was found.
-It is retained because it is accurate and because `build-twrp.sh` is still
-useful, but **it is not part of the TWRP build any more**.
+It is retained because it is accurate and because the 3.4.5 build script is
+still a useful reference; it is archived at
+`b8000-work/poc/kernel345/build-twrp.sh` (it only builds the 3.4.5 tree), but
+**it is not part of the TWRP build any more**.
 
 ### Update: a kernel compiled from source does work now
 
@@ -102,25 +104,39 @@ could simply be read out instead of guessed.
 ## 1. Repository layout
 
 ```
-lenovo_b6000-8000_kernel_source/
-├── build-twrp.sh                        # build the kernel with TWRP support
-└── 
-    ├── kernel/
-    │   └── twrp-kconfig-overlay         # the ONLY kernel-side change
-    ├── device/lenovo/b8000/
-    │   ├── BoardConfig.mk               # TWRP board flags
-    │   ├── twrp.fstab                   # partition map (TWRP format)
-    │   ├── init.recovery.mt6589.rc      # fb0 symlink
-    │   ├── device.mk                    # stages the rc into the ramdisk
-    │   ├── omni_b8000.mk                # product definition
-    │   ├── AndroidProducts.mk
-    │   └── vendorsetup.sh
-    ├── host-stubs/                      # java/javac/jar/dumpkey.py shims
-    ├── build-recovery.sh                # drives `make recoveryimage`
-    ├── make-mtk-image.sh                # repacks into the format lk expects
-    ├── pack-recovery.sh                 # validate + dd into the recovery slot
-    └── README.md                        # this file
+lenovo_b8000-twrp/
+├── build-recovery.sh                  # drives `make recoveryimage`
+├── build-stockkernel-twrp.sh          # kernel + ramdisk -> MTK recovery image
+├── extract-stock-kernel.sh            # pull the stock kernel out of a recovery image
+├── make-mtk-image.sh                  # repack into the format lk expects
+├── pack-recovery.sh                   # validate + dd into the recovery slot
+├── apply-twrp44-patches.sh            # apply patches/ to a freshly synced tree
+├── slim-ramdisk.py                    # optional ramdisk trimming (SLIM=0 by default)
+├── fbcolour.c                         # framebuffer colour-order probe
+├── device/lenovo/b8000/
+│   ├── BoardConfig.mk                 # TWRP board flags
+│   ├── twrp.fstab                     # partition map (TWRP format)
+│   ├── init.recovery.mt6589.rc        # fb0 symlink
+│   ├── device.mk                      # stages the rc into the ramdisk
+│   ├── omni_b8000.mk                  # product definition
+│   ├── AndroidProducts.mk
+│   ├── omni.dependencies
+│   └── vendorsetup.sh
+├── host-stubs/                        # java/javac/jar/dumpkey.py shims
+├── kernel/
+│   ├── twrp-kconfig-overlay           # the ONLY kernel-side change (3.4.5 tree)
+│   ├── twrp-kconfig-diag
+│   └── mt6589-3.4.67-missing/         # DFO stubs for the 3.4.67 tree
+├── patches/                           # four fixes to the synced 4.4 tree
+├── tools/
+│   ├── mkimage                        # MTK image header tool (32-bit x86 ELF)
+│   └── mkbootimg                      # host tool, so repacking needs no tree
+└── README.md                          # this file
 ```
+
+The 3.4.67 kernel itself is built with the MTK `makeMtk` wrapper from
+`$KERNEL` (see `docs/FLASH-RULES.md` §7.1); the kernel-side files above are
+the config overlay and the DFO stubs that tree needs.
 
 The build tree lives outside this repo at `$TWRP44`
 (synced from the TWRP minimal manifest, see section 6.4), with the manifest
@@ -216,10 +232,11 @@ no `mmcblk0boot0` node in this kernel — MTK switches `EXT_CSD[179]`
 > correct as far as it went — it simply could not fix the display, because
 > the panel driver does not exist in either source drop.
 >
-> `build-twrp.sh` still builds a kernel from this tree and still works, and
-> `KERNEL_TREE=` lets it build the 4.4 drop instead (which fails on the
-> missing headers). What it cannot do is produce a kernel that lights this
-> panel.
+> The 3.4.5 `build-twrp.sh` (archived at
+> `b8000-work/poc/kernel345/build-twrp.sh`) still builds a kernel from that
+> tree and still works, and `KERNEL_TREE=` lets it build the 4.4 drop instead
+> (which fails on the missing headers). What it cannot do is produce a kernel
+> that lights this panel.
 
 ### 3.1 Why an overlay instead of a defconfig
 
@@ -295,6 +312,11 @@ back to its default, which is correct because the overlay sets the TWRP
 symbols explicitly and everything else keeps the stock value.
 
 ### 3.4 Build
+
+This step is historical: the script lived in the Lenovo package repository
+that was deleted on 2026-12-08. The script itself is archived at
+`b8000-work/poc/kernel345/build-twrp.sh`; run it from a fresh copy of the
+3.4.5 package if this path is ever needed again.
 
 ```sh
 ./build-twrp.sh b8000f          # or: ./build-twrp.sh b8000f rebuild
@@ -617,8 +639,9 @@ the device unless `--flash` is passed:
 `build-recovery.sh` still needs *some* zImage to exist because
 `TARGET_PREBUILT_KERNEL` is set, but its kernel never reaches the device:
 `build-stockkernel-twrp.sh` discards it and substitutes the stock kernel
-(section 0). Build one once with `./build-twrp.sh b8000f` if the tree has
-none, or point `TARGET_PREBUILT_KERNEL` anywhere.
+(section 0). Build one once with the archived 3.4.5 `build-twrp.sh`, with
+`makeMtk` from `$KERNEL` (see `docs/FLASH-RULES.md` §7.1), or point
+`TARGET_PREBUILT_KERNEL` anywhere.
 
 Flash `out/twrp-stockkernel-b8000f.img`.
 
@@ -859,6 +882,25 @@ repo sync -j2 -c --no-tags --no-clone-bundle
 in repo 2.69, and without it the full 2013-era history is fetched, which
 stalls on `external/clang` and friends. Synced size: ~4.1 GB.
 
+The synced tree needs four local fixes (three patch files); they are kept
+here as patches and applied with:
+
+```sh
+TWRP_TREE=$PWD/twrp-4.4 ./apply-twrp44-patches.sh
+```
+
+| Patch | What it fixes |
+|---|---|
+| `patches/bootable-recovery.patch` | `TW_DATA_SDCARD_BIND`: B8000 has no separate internal FAT partition, so mount `usrdata` once at `/data` and bind `/data/media/0` at `/sdcard` |
+| `patches/build-host-fcommon.patch` | GCC 10+ `-fno-common` vs old tentative definitions in `external/checkpolicy` |
+| `patches/system-core-adb-payload.patch` | adb `MAX_PAYLOAD` 4 KB -> 1 MB (recovery transfers) |
+
+The build tree is **not** kept in this repository (it is ~4.1 GB and
+reproducible from the manifest). The `out/` artifacts it produces are also
+not kept; `build-stockkernel-twrp.sh` accepts `SRC_RAMDISK=` for a saved
+`ramdisk-recovery.img` and ships its own `tools/mkbootimg`, so repacking an
+image does not need the tree at all.
+
 ### 6.5 Building
 
 Everything environment-specific is handled by `build-recovery.sh`,
@@ -882,6 +924,8 @@ Five workarounds, all idempotent:
 | host tools are built `-m32` and this box has no 32-bit libc | `BUILD_HOST_64bit=1` |
 | GCC 10+ defaults to `-fno-common`; old headers carry tentative definitions (`checkpolicy.h`'s `te_assertions`) | add `-fcommon` to `HOST_linux-x86.mk` |
 | `roomservice.py` looks for `device/*/b8000` and a deps file | device dir is named `b8000`, with `omni.dependencies` containing `[]` |
+| B8000 has no separate internal FAT partition; TWRP would list an empty internal storage | `TW_DATA_SDCARD_BIND` (`patches/bootable-recovery.patch`): mount `usrdata` once at `/data`, bind `/data/media/0` at `/sdcard` |
+| stock adb `MAX_PAYLOAD` is 4 KB, very slow for recovery transfers | 1 MB payload (`patches/system-core-adb-payload.patch`) |
 
 `make recoveryimage` stays Java-free: no Java source is compiled, so the
 shims never have to emit a class file.

@@ -1,0 +1,16 @@
+diff --git a/core/combo/HOST_linux-x86.mk b/core/combo/HOST_linux-x86.mk
+index c6a155a6..e5588e22 100644
+--- a/core/combo/HOST_linux-x86.mk
++++ b/core/combo/HOST_linux-x86.mk
+@@ -52,6 +52,11 @@ ifneq ($(strip $(BUILD_HOST_static)),)
+ HOST_GLOBAL_LDFLAGS += -static
+ endif # BUILD_HOST_static
+ 
++# Added for this port: GCC 10+ defaults to -fno-common, which turns old
++# tentative definitions in headers (e.g. external/checkpolicy/checkpolicy.h's
++# `te_assert_t *te_assertions;`) into multiple-definition link errors.
++HOST_GLOBAL_CFLAGS += -fcommon
++
+ HOST_GLOBAL_CFLAGS += -fPIC \
+     -include $(call select-android-config-h,linux-x86)
+ 

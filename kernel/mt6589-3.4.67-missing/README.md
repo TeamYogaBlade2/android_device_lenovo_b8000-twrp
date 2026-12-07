@@ -56,7 +56,7 @@ Here 10,324,612 + 3,404,768 - 32,768 = 13,696,612, i.e. 2 MB to spare.
 
 ```sh
 SRC_ZIMAGE=<tree>/.../arch/arm/boot/zImage SLIM=0 \
-  IMG=twrp/out/twrp-3.4.67-blade10.img ./twrp/build-stockkernel-twrp.sh
+  IMG=out/twrp-3.4.67-blade10.img ./build-stockkernel-twrp.sh
 ```
 
 5,943,296 bytes, i.e. TWRP's *untrimmed* ramdisk, 348 KB of slack.

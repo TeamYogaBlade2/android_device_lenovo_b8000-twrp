@@ -1,0 +1,60 @@
+diff --git a/Android.mk b/Android.mk
+index 7ddb0f68..437bb575 100644
+--- a/Android.mk
++++ b/Android.mk
+@@ -184,6 +184,14 @@ endif
+ ifneq ($(TW_EXTERNAL_STORAGE_MOUNT_POINT),)
+ 	LOCAL_CFLAGS += -DTW_EXTERNAL_STORAGE_MOUNT_POINT=$(TW_EXTERNAL_STORAGE_MOUNT_POINT)
+ endif
++# B8000 (device/lenovo/b8000): there is no separate internal FAT partition on
++# this device -- usrdata (mmcblk0p7) is both /data and the internal storage.
++# With this flag TWRP mounts that partition once, at /data, and bind-mounts it
++# at /sdcard instead of using /data/media; see Setup_Data_Media() in
++# partition.cpp.  Off by default, so other devices keep the usual behaviour.
++ifneq ($(TW_DATA_SDCARD_BIND),)
++	LOCAL_CFLAGS += -DTW_DATA_SDCARD_BIND
++endif
+ ifeq ($(TW_HAS_NO_RECOVERY_PARTITION), true)
+     LOCAL_CFLAGS += -DTW_HAS_NO_RECOVERY_PARTITION
+ endif
+diff --git a/partition.cpp b/partition.cpp
+index 2195d9d3..857cb1fe 100644
+--- a/partition.cpp
++++ b/partition.cpp
+@@ -682,6 +682,36 @@ void TWPartition::Setup_Data_Media() {
+ 	Is_Settings_Storage = true;
+ 	Storage_Path = "/data/media";
+ 	Symlink_Path = Storage_Path;
++#ifdef TW_DATA_SDCARD_BIND
++	// B8000: this device has no separate internal FAT partition, so what the
++	// user sees as internal storage is the Android 8.1 emulated storage,
++	// /data/media/0, inside the usrdata partition (mmcblk0p7).  Mount that
++	// partition exactly once -- at /data -- and bind /data/media/0 at /sdcard,
++	// so "Select Storage" lists a single "Internal Storage" entry.
++	// Mount() performs the bind from Symlink_Path to Symlink_Mount_Point.
++	LOGINFO("TW_DATA_SDCARD_BIND: /data/media/0 is internal storage, bound at /sdcard\n");
++	Symlink_Path = "";
++	Symlink_Mount_Point = "";
++	Storage_Path = "/sdcard";
++	if (!TWFunc::Path_Exists("/data/media/0") && Mount(false)) {
++		// The folder does not exist yet (fresh or wiped data partition).
++		// Mount() at this point has no bind configured, so this mounts the
++		// partition itself at /data; create the folders, then unmount so the
++		// real mount below happens with the bind in place.
++		LOGINFO("Creating /data/media/0\n");
++		mkdir("/data/media", 0770);
++		mkdir("/data/media/0", 0770);
++		UnMount(true);
++	}
++	Make_Dir("/sdcard", false);
++	Symlink_Path = "/data/media/0";
++	Symlink_Mount_Point = "/sdcard";
++	DataManager::SetValue(TW_INTERNAL_PATH, "/sdcard");
++	DataManager::SetValue("tw_has_internal", 1);
++	DataManager::SetValue("tw_has_data_media", 1);
++	du.add_absolute_dir("/data/media/0");
++	return;
++#endif
+ 	if (strcmp(EXPAND(TW_EXTERNAL_STORAGE_PATH), "/sdcard") == 0) {
+ 		Make_Dir("/emmc", false);
+ 		Symlink_Mount_Point = "/emmc";
