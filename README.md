@@ -16,10 +16,14 @@ the device.
 
 ## 0. How this port works (read this first)
 
-**TWRP runs on the stock kernel. No kernel is compiled for it.**
+TWRP is installed into the 6 MB recovery partition; `boot` and the stock
+system are left untouched. Two kernels are supported: the stock 3.4.67
+`zImage` lifted from `stock_recovery.img`, and a kernel compiled from
+`android_kernel_lenovo_b8000-new` (also 3.4.67). The current image uses the
+compiled kernel.
 
-The panel is a Himax HX8896-A01. The stock kernel drives it as
-`cm_hx8896a01_dsi_vdo` through MTK's KitKat "LCM auto detect" framework:
+The panel is a Himax HX8896-A01, driven as `cm_hx8896a01_dsi_vdo` through
+MTK's KitKat "LCM auto detect" framework:
 
 ```
 $ strings <stock kernel> | grep -E '8896|LCM Auto Detect'
@@ -67,38 +71,33 @@ Two more facts, established later from dumps of the running device:
   the panel driver alone, not an ATAG/DFO mismatch — that possibility can be
   ruled out.
 
-The shipped image is therefore:
+The image is assembled from:
 
 | Part | Source |
 |---|---|
-| kernel | the unmodified `zImage` lifted out of `stock_recovery.img` |
-| ramdisk | TWRP's, trimmed to fit (section 4.6) |
+| kernel | compiled 3.4.67 `zImage` (`SRC_ZIMAGE=...`), or the stock kernel extracted from `stock_recovery.img` (`SRC_IMG=...`) |
+| ramdisk | TWRP's (section 4.6) |
 | addresses | `0x10008000` / `0x11000000` / `0x10000100`, 2048-byte pages |
 
 Build it with `./build-stockkernel-twrp.sh`.
 
-Section 3 documents the kernel work done before the panel problem was found.
-It is retained because it is accurate and because the 3.4.5 build script is
-still a useful reference; it is archived at
-`b8000-work/poc/kernel345/build-twrp.sh` (it only builds the 3.4.5 tree), but
-**it is not part of the TWRP build any more**.
+Section 3 documents the 3.4.5 kernel work; it is superseded — that tree
+cannot drive this panel. Its build script is archived at
+`b8000-work/poc/kernel345/build-twrp.sh` and is not part of the TWRP build.
 
-### Update: a kernel compiled from source does work now
+### Kernel from source
 
-The "no kernel is compiled" statement describes the image this repository
-ships, and it is still the conservative default. It is no longer the only
-option: `android_kernel_lenovo_b8000-new`, a 3.4.67 port that matches the
-kernel version the device actually runs. The public tree now carries the two
-DFO stubs (commit `d27d47768ac`), so it builds as-is;
-`kernel/mt6589-3.4.67-missing/` keeps a reference copy, and the resulting
-kernel boots with display, adb **and working touch**.
+`android_kernel_lenovo_b8000-new` is a 3.4.67 port that matches the kernel
+version the device runs. The public tree carries the two DFO stubs (commit
+`d27d47768ac`), so it builds as-is; `kernel/mt6589-3.4.67-missing/` keeps a
+reference copy. The resulting kernel boots with display, adb and working touch.
 
-The panel works there because that tree really does contain
-`cm_hx8896a01_dsi_vdo` -- unlike every Lenovo drop -- and touch needed three
-separate fixes recorded in `AGENTS.md` section 11. `extract-stock-kernel.sh`
-documents the trick that made the last of them easy: the shipping kernel can be
-decompressed (XZ at zImage+15156) and disassembled, so its calibration constants
-could simply be read out instead of guessed.
+The panel works because that tree contains `cm_hx8896a01_dsi_vdo` — unlike the
+Lenovo drops — and touch needed three separate fixes recorded in
+`b8000-work/docs/archive/misc/LENOVO-SOURCE-NOTES.md` section 11.
+`extract-stock-kernel.sh` documents the method used for the last one: the
+shipping kernel can be decompressed (XZ at zImage+15156) and disassembled, so
+its calibration constants were read out instead of guessed.
 
 ---
 
@@ -155,7 +154,7 @@ Community device trees surveyed during this port are listed in section 7.
 | Kernel | **Linux 3.4.67** (`#1 SMP PREEMPT Thu Sep 11 18:07:40 CST 2014`), ARMv7-A SMP 4-core, XZ-compressed zImage | `uname -a` in the device's own recovery; **not** the 3.4.5 in `kernel/Makefile`, which is an older build |
 | Storage | eMMC, MBR + EBR, `CONFIG_MSDOS_PARTITION=y` | `partition_define.c` |
 | Panel | **Himax HX8896-A01** (BOE), 1280x800 native, no rotation | `/data/misc/ProjectConfig.mk` from the stock `system.img`, plus `fb0` on the device; the copy in this repo names `NT35521_N070ICN_GB1_V1` at 800x1280/270 and is wrong for this unit |
-| Touch | **S7300** (I2C, input subsystem) | `/data/misc/ProjectConfig.mk` from the stock image; this repo says `GT928`, which is why touch only works on the stock kernel |
+| Touch | **S7300** (I2C, input subsystem) | `/data/misc/ProjectConfig.mk` from the stock image; the 3.4.67 tree carries the S7300 driver (`mediatek/custom/blade10/kernel/touchpanel/S7300/`) |
 | FB driver | `mtkfb`, standard fb_info -> `/dev/fb0`, RGB565 | `mediatek/kernel/drivers/video/mtkfb.c` |
 | Boot flow | MTK private `boot.img`; lk reads `misc` -> `ATAG_BOOT` | `uboot/arch/arm/lib/bootm.c` |
 | Recovery key | Volume-Up + Volume-Down at power on | community device tree READMEs |
@@ -226,7 +225,7 @@ no `mmcblk0boot0` node in this kernel — MTK switches `EXT_CSD[179]`
 
 ---
 
-## 3. Kernel side (superseded — TWRP uses the stock kernel)
+## 3. Kernel side (superseded — the 3.4.5 tree cannot drive this panel)
 
 > **None of this is used by the TWRP build.** See section 0. It is kept
 > because the technique is reusable and because the failure analysis was
@@ -396,7 +395,7 @@ ships fixed asset sets under `gui/devices/<name>/` and selects one with
 branch. A device that needs software rotation needs a patch to
 `minuigraphics.c`, which this port does not have.
 
-**Settled on the device, with TWRP running on the stock kernel:**
+**Settled on the device with TWRP running:**
 
 ```
 /sys/class/graphics/fb0/virtual_size     -> 1280,1600
@@ -442,8 +441,7 @@ landscape, mtkfb reports `MTK_FB_XRES`/`MTK_FB_YRES` directly with
 
 The tree in this repository claims `LCM_WIDTH=800`, `LCM_HEIGHT=1280`,
 `MTK_LCM_PHYSICAL_ROTATION=270` and `CUSTOM_KERNEL_TOUCHPANEL=GT928`. None of
-those describes this unit — see section 0 for why the stock kernel was used
-instead of trusting that tree.
+those describes this unit — section 0 explains the panel situation.
 
 So `BoardConfig.mk` sets `DEVICE_RESOLUTION := 1280x800`, which is in the
 branch's `LANDSCAPE` list. `ui.xml` then includes `landscape.xml` and the
@@ -527,6 +525,10 @@ The recovery partition is 6 291 456 bytes (`mmcblk0p4`, confirmed with
 zImage, which leaves roughly 2.06 MB for the ramdisk — and TWRP's stock
 ramdisk is 2 623 982 bytes gzipped, so about 565 KB has to go.
 
+With the compiled 3.4.67 kernel (3,942,256 B zImage) the image is
+5,795,840 B and the ramdisk is used untrimmed (`SLIM=0`). The trimming below
+applies to the stock-kernel fallback.
+
 Recompression does not help: the stock kernel ships no LZMA or XZ initramfs
 decoder (checked against the kernel binary: only gzip and LZO strings are
 present), and LZO compresses worse than gzip.
@@ -566,7 +568,7 @@ lists; everything else keeps its original header bytes.
 | `healthd` | TWRP reads `/sys/class/power_supply` itself; its two `init.rc` references are removed too |
 | `dosfsck`, `mkdosfs`, `dosfslabel` | only reached from `gui/action.cpp:752`, guarded by `Path_Exists`. Cost: cannot format a card as FAT |
 | `e2fsck`, `mke2fs`, `tune2fs`, `libext2_*` | ~174 KB. `recovery` does not link `libext2fs`; only these three tools do. Formatting still works via `make_ext4fs` (`libext4_utils`). Cost: the Repair menu item |
-| `sepolicy`, `*_contexts` | the stock kernel is `CONFIG_SECURITY=n`, there is no SELinux. `libselinux.so` stays, `recovery` links it |
+| `sepolicy`, `*_contexts` | only safe for a kernel built without SELinux (the 3.4.5 tree). The factory and 3.4.67 kernels load policy, so the current build keeps them (`SLIM=0`) |
 | `erase_image`, `flash_image`, `dump_image` | MTK bml/mtd helpers; this is pure eMMC and TWRP writes images itself |
 | `libutils`, `libbmlutils`, `libflashutils`, `libmmcutils`, `libusbhost` | nothing in the ramdisk resolves them |
 | `res/portrait.xml` | stale artifact of the previous `DEVICE_RESOLUTION` |
@@ -587,16 +589,17 @@ version of this script removed them; the dependency audit caught it.
   `set/getsebool` pairs at toolbox, **not** at busybox. Removing it leaves
   12 dangling symlinks and takes `ls` out of the TWRP shell.
 
-**2026-12-08 修正（两个真实故障）：**
+**2026-12-08 fixes (two real failures):**
 
-* 用**原厂 4.4.2 内核** + `SLIM=1` 的 ramdisk 会**卡在 logo 后立刻重启**：
-  原厂内核开着 SELinux，而 slim 删掉了 `/sepolicy`，TWRP 的 `init` 里
-  `SELinux: Failed to load policy; rebooting into recovery mode` 会直接重启。
-  README 里“stock kernel 是 CONFIG_SECURITY=n”只对我们源码编的内核成立，
-  不适用于原厂内核。**默认已改成 `SLIM=0`**（保留 sepolicy）。
-* ramdisk 的 XZ 必须是 **CRC32**：`xz` 默认用 CRC64，内核的 XZ 解码器不支持，
-  解压失败同样表现为卡 logo 重启。脚本现在固定用
-  `xz -9 -C crc32 -T0`（多线程会把块大小写进头里，和原厂 ramdisk 一致）。
+* A **factory 4.4.2 kernel** with a `SLIM=1` ramdisk **boot-loops right after
+  the logo**: the factory kernel has SELinux enabled and the slimmed ramdisk
+  drops `/sepolicy`, so TWRP's `init` logs
+  `SELinux: Failed to load policy; rebooting into recovery mode` and reboots.
+  The earlier statement that "the stock kernel has `CONFIG_SECURITY=n`" only
+  holds for the 3.4.5 tree built from source. The default is now `SLIM=0`.
+* The ramdisk XZ stream must use **CRC32**: `xz` defaults to CRC64, which the
+  kernel's XZ decoder does not support, and decompression failure looks the
+  same (logo then reboot). The script now pins `xz -9 -C crc32 -T0`.
 
 Because of those two, `build-stockkernel-twrp.sh` now ends with a
 dangling-symlink audit of the cpio it just packed, and fails the build if any
@@ -639,9 +642,9 @@ the device unless `--flash` is passed:
 
 `build-recovery.sh` still needs *some* zImage to exist because
 `TARGET_PREBUILT_KERNEL` is set, but its kernel never reaches the device:
-`build-stockkernel-twrp.sh` discards it and substitutes the stock kernel
-(section 0). Build one once with the archived 3.4.5 `build-twrp.sh`, with
-`makeMtk` from `$KERNEL` (see `docs/FLASH-RULES.md` §7.1), or point
+`build-stockkernel-twrp.sh` repacks the ramdisk with the kernel selected by
+`SRC_ZIMAGE` or `SRC_IMG` (section 0). Use the 3.4.67 `zImage` from
+`makeMtk` (see `docs/FLASH-RULES.md` §7.1), or point
 `TARGET_PREBUILT_KERNEL` anywhere.
 
 Flash `out/twrp-stockkernel-b8000f.img`.
@@ -909,14 +912,15 @@ and the flashable image is assembled by `build-stockkernel-twrp.sh`:
 
 ```sh
 ./build-recovery.sh            # TWRP source tree -> recovery/root + ramdisk-recovery.img
-./build-stockkernel-twrp.sh    # slim the ramdisk, graft the stock kernel, verify
+./build-stockkernel-twrp.sh    # graft the kernel, repack, verify
 ```
 
 `build-recovery.sh` also produces `recovery-mtk.img` (our kernel + full
-TWRP ramdisk). It is an intermediate only: our kernel cannot drive this
-panel, and the ramdisk does not fit alongside the stock kernel.
+TWRP ramdisk). It is an intermediate only: the ramdisk does not fit
+alongside the larger stock kernel, and the flashable image is assembled by
+`build-stockkernel-twrp.sh`.
 
-Five workarounds, all idempotent:
+Environment and device workarounds, all idempotent:
 
 | Problem | Fix |
 |---|---|
@@ -1019,7 +1023,7 @@ Verified on the device:
 * boots to the TWRP UI, landscape 1280x800, fills the screen;
 * touch maps correctly with no adjustment;
 * `adb` enumerates and the shell has `ls`, `getprop`, `setprop`;
-* no watchdog reset — the stock kernel owns the WDT;
+* no watchdog reset — the kernel owns the WDT;
 * `/cache` (`mmcblk0p6`) mounts read-write.
 
 Deliberately out of scope:

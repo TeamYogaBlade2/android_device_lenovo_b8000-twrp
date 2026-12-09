@@ -1,14 +1,15 @@
 #!/bin/bash
-# Build a flashable TWRP recovery image that uses the *stock* kernel.
+# Build a flashable TWRP recovery image.
 #
-# Why the stock kernel
-# --------------------
-# The B8000F panel is a Himax HX8896-A01 and is driven as `cm_hx8896a01_dsi_vdo`
-# by the 4.4 stock kernel, which uses MTK's KK "LCM auto detect" framework.
-# Neither open-source drop (4.2.2 or 4.4) contains that driver, and the 4.2.2
-# kernel uses the older JB static-LCM framework that cannot select it at all.
-# A kernel we compile therefore cannot light this panel, so TWRP has to run on
-# the stock kernel and the ramdisk has to be trimmed to fit instead.
+# Kernel selection
+# ----------------
+#   SRC_ZIMAGE=...  a compiled 3.4.67 zImage (android_kernel_lenovo_b8000-new)
+#   SRC_IMG=...     a stock/OTA recovery image; its kernel is extracted
+#
+# The B8000F panel is a Himax HX8896-A01 driven as `cm_hx8896a01_dsi_vdo`
+# through MTK's KK "LCM auto detect" framework. The 3.4.67 tree carries that
+# driver; the Lenovo 3.4.5/4.4 drops do not. The 6 MB recovery partition
+# limits the ramdisk size (see README section 4.6).
 #
 # Usage:  ./build-stockkernel-twrp.sh [--flash]
 #
